@@ -23,3 +23,6 @@ auth_token*
 *.key
 *.p12
 *.pfx
+
+# 文件夹忽视
+.vscode
