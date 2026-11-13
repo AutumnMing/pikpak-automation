@@ -26,3 +26,20 @@ auth_token*
 
 # 文件夹忽视
 .vscode
+
+# ------------------------------------------------------------
+# 二、Python 构建与测试产物
+# ------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
