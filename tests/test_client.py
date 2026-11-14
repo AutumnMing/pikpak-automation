@@ -427,6 +427,14 @@ class AuthTests(ClientTestCase):
         with self.assertRaises(PikPakAuthenticationError):
             self.client.ensure_authenticated()
 
+    def test_logout_runs_auth_logout(self):
+        self.executor.responses.append(text_result("Logged out"))
+
+        result = self.client.logout()
+
+        self.assertTrue(result.ok)
+        self.assertEqual(self.executor.calls[0][0], ["auth", "logout"])
+
     def test_device_login_flow(self):
         self.respond(
             {
