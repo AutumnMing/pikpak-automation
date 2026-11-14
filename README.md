@@ -9,12 +9,12 @@ PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现�
 - 官方 `pikpak` CLI 适配层（`CommandExecutor` + `PikPakClient`）
 - 设备码登录流程管理与 `pk` 命令行入口
 - 文件浏览、上传、下载、创建目录、移动、复制、删除
+- 云下载任务管理：`pk task add/ls/get/watch/rm`
 - YAML + 环境变量配置，loguru 日志（控制台 + 文件轮转）
 - pytest / ruff / mypy 质量检查
 
 ### 规划中
 
-- 云下载任务管理（`pk task`）
 - 分享管理（`pk share`）
 - 异步任务队列、Worker 池、Cron 调度
 - FastAPI HTTP API
@@ -95,7 +95,35 @@ pk cp <fileID> <targetFolderID>
 pk rm <fileID>
 ```
 
-`pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm` 均支持 `--json`。
+### 云下载任务
+
+添加磁力或 HTTP 链接任务：
+
+```bash
+pk task add <magnet-or-url> -p <folderID> -w
+```
+
+查看与管理任务：
+
+```bash
+pk task ls
+```
+
+```bash
+pk task get <taskID>
+```
+
+```bash
+pk task watch <taskID>
+```
+
+```bash
+pk task rm <taskID> --delete-files
+```
+
+`pk task add -w` 会在创建后立即监控进度；`pk task watch` 持续输出任务状态，按 Ctrl+C 停止。`task rm --delete-files` 会同时删除任务关联文件，请谨慎使用。
+
+`pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm` 均支持 `--json`；`task` 子命令除 `watch` 外也支持 `--json`。
 
 ## 配置
 

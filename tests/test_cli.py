@@ -15,10 +15,13 @@ from pikpak_automation.adapters.pikpak.client import (
     PikPakClient,
     PikPakError,
 )
+from pikpak_automation.adapters.pikpak.executor import StreamEvent
 from pikpak_automation.adapters.pikpak.models import (
     AccountInfo,
     FilePage,
     PikPakFile,
+    PikPakTask,
+    TaskPage,
     UploadResult,
 )
 from pikpak_automation.cli.main import app
@@ -114,6 +117,22 @@ class FakeAuthService:
         self.cancel_calls += 1
 
 
+class FakeStream:
+    def __init__(self, events: Sequence[StreamEvent] = ()) -> None:
+        self.events = list(events)
+        self.returncode = 0
+        self.closed = False
+
+    def __iter__(self) -> Any:
+        return iter(self.events)
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self.returncode
+
+    def close(self) -> None:
+        self.closed = True
+
+
 class CliTests(unittest.TestCase):
     def invoke_auth(self, args: Sequence[str], fake: FakeAuthService) -> Result:
         with (
@@ -140,6 +159,7 @@ class CliTests(unittest.TestCase):
             "mv",
             "cp",
             "rm",
+            "task",
         ):
             self.assertIn(command, result.output)
 
@@ -443,6 +463,141 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 1, output)
         self.assertIn("至少需要一个源 ID", output)
         client.move.assert_not_called()
+
+    def test_task_add(self):
+        client = MagicMock(spec=PikPakClient)
+        client.add_cloud_task.return_value = {"task_id": "t1", "file_name": "movie.mp4"}
+
+        result = self.invoke_client(["task", "add", "magnet:?xt=abc", "-p", "p1"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("已添加任务", output)
+        self.assertIn("t1", output)
+        self.assertIn("movie.mp4", output)
+        client.add_cloud_task.assert_called_once_with("magnet:?xt=abc", parent_id="p1")
+
+    def test_task_add_json(self):
+        client = MagicMock(spec=PikPakClient)
+        client.add_cloud_task.return_value = {"task_id": "t1", "file_name": "movie.mp4"}
+
+        result = self.invoke_client(["task", "add", "magnet:?xt=abc", "--json"], client)
+
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(
+            json.loads(result.output),
+            {"task_id": "t1", "file_name": "movie.mp4"},
+        )
+
+    def test_task_add_rejects_json_with_watch(self):
+        client = MagicMock(spec=PikPakClient)
+
+        result = self.invoke_client(
+            ["task", "add", "magnet:?xt=abc", "--json", "-w"],
+            client,
+        )
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 1, output)
+        self.assertIn("不能同时使用", output)
+        client.add_cloud_task.assert_not_called()
+
+    def test_task_add_watch_streams_progress(self):
+        client = MagicMock(spec=PikPakClient)
+        client.add_cloud_task.return_value = {"task_id": "t1", "file_name": "movie.mp4"}
+        stream = FakeStream([StreamEvent("stdout", "progress 100%")])
+        client.watch_task.return_value = stream
+
+        result = self.invoke_client(["task", "add", "magnet:?xt=abc", "-w"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("已添加任务", output)
+        self.assertIn("progress 100%", output)
+        self.assertTrue(stream.closed)
+        client.watch_task.assert_called_once_with("t1")
+
+    def test_task_ls(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_tasks.return_value = TaskPage(
+            tasks=[PikPakTask(id="t1", name="Task", status="Running", progress=10)],
+            next_page_token="next",
+        )
+
+        result = self.invoke_client(["task", "ls", "-s", "running", "-l", "5"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("Running", output)
+        self.assertIn("t1", output)
+        self.assertIn("下一页令牌", output)
+        client.list_tasks.assert_called_once_with(
+            status="running",
+            limit=5,
+            token=None,
+            task_type="offline",
+        )
+
+    def test_task_ls_json(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_tasks.return_value = TaskPage(
+            tasks=[PikPakTask(id="t1", name="Task", status="Running")]
+        )
+
+        result = self.invoke_client(["task", "ls", "--json"], client)
+
+        self.assertEqual(result.exit_code, 0)
+        payload = json.loads(result.output)
+        self.assertEqual(payload["tasks"][0]["id"], "t1")
+
+    def test_task_get(self):
+        client = MagicMock(spec=PikPakClient)
+        client.get_task.return_value = PikPakTask(
+            id="t1",
+            name="Task",
+            status="Running",
+            progress=50,
+            file_id="f1",
+            file_name="movie.mp4",
+        )
+
+        result = self.invoke_client(["task", "get", "t1"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("状态：Running", output)
+        self.assertIn("文件 ID：f1", output)
+        client.get_task.assert_called_once_with("t1")
+
+    def test_task_rm(self):
+        client = MagicMock(spec=PikPakClient)
+        client.delete_tasks.return_value = {"status": "ok"}
+
+        result = self.invoke_client(["task", "rm", "t1", "t2", "--delete-files"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("已删除任务", output)
+        client.delete_tasks.assert_called_once_with(["t1", "t2"], delete_files=True)
+
+    def test_task_watch_streams_events(self):
+        client = MagicMock(spec=PikPakClient)
+        stream = FakeStream(
+            [
+                StreamEvent("stdout", "progress 10%"),
+                StreamEvent("stdout", "progress 100%"),
+            ]
+        )
+        client.watch_task.return_value = stream
+
+        result = self.invoke_client(["task", "watch", "t1"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("progress 10%", output)
+        self.assertIn("progress 100%", output)
+        self.assertTrue(stream.closed)
+        client.watch_task.assert_called_once_with("t1")
 
 
 if __name__ == "__main__":

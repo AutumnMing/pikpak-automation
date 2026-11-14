@@ -10,12 +10,14 @@ from .auth import (
     LoginSessionView,
     LoginState,
 )
+from .cloud_task_service import CloudTaskService
 from .file_service import FileKind, FileService, UrlType
 from .transfer_service import TransferService
 
 __all__ = [
     "AuthService",
     "AuthStatus",
+    "CloudTaskService",
     "FileKind",
     "FileService",
     "InMemoryLoginSessionStore",
