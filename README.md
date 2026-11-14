@@ -12,6 +12,7 @@ PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现�
 - 云下载任务管理：`pk task add/ls/get/watch/rm`
 - 分享管理：`pk share create/ls/get/restore/rm/history`
 - 本地异步任务：`pk jobs`、`pk worker`，SQLite 持久化、重试、取消、进度与进程恢复
+- 真实异步上传/下载验收（2026-11-14）：Job 全链路 succeeded，下载内容哈希一致
 - Cron 调度基础：`JobScheduler`（尚未暴露 CLI 入口）
 - YAML + 环境变量配置，loguru 日志（控制台 + 文件轮转）
 - pytest / ruff / mypy 质量检查
@@ -214,11 +215,14 @@ pk jobs watch <jobID>
 
 > 本节面向后续开发会话。开始新功能前，请先阅读 [项目知识库](docs/project-knowledge-base.md)。
 
-截至本文更新，主分支最新提交为 `80d41e9`，140 个测试通过。以下按优先级排列：
+当前测试 140 个通过；主分支提交以 `git log --oneline -1` 为准。
+
+P0 真实异步上传/下载验收已于 2026-11-14 通过：上传/下载 Job 均从 pending 进入 succeeded，下载文件哈希与源文件一致，测试文件和目录已移入回收站。
+
+以下按优先级排列：
 
 | 优先级 | 任务 | 目标与验收 |
 |---|---|---|
-| P0 | 真实异步上传/下载验收 | 用真实账号执行 `pk jobs upload` + `pk worker`，确认 Job 从 pending → running → succeeded；下载内容与源文件一致；测试数据移入回收站 |
 | P1 | Cron 任务 CLI 入口 | 为 `JobScheduler` 增加 `pk cron add/ls/rm`；明确调度配置持久化方式（SQLite 表或 YAML）；触发后必须生成 Job |
 | P1 | 同步 ARCHITECTURE.md | 架构文档中的 tasks/storage 不再标为规划中；补充 Job 状态机、Worker 生命周期和 SQLite 说明 |
 | P2 | 细粒度上传/下载进度 | 使用 `CommandStream` 读取官方 CLI 输出，把实时进度写入 Job；失败和取消状态保持可观测 |
