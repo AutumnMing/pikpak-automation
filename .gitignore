@@ -4,14 +4,7 @@
 # 环境变量文件：数据库口令、账号密码等
 .env
 .env.*
-!.env.example
-
-# 微盟账号与浏览器启动配置（含登录凭据）
-# 这两个文件从 Columbia 项目迁移而来，不入库
-account.json
-chrome.ini
-**/account.json
-**/chrome.ini
+.env.example
 
 # 会话与认证材料：cookie、token、keyring 导出
 *.cookie
