@@ -18,9 +18,7 @@ PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现�
 
 ### 规划中
 
-- FastAPI HTTP API
-- 多账号 profile、登录会话持久化
-- Cron 任务的 CLI/API 管理入口
+HTTP API、多账号、Cron CLI、细粒度进度等，详见 [后续计划](#roadmap)。
 
 ## 环境要求
 
@@ -211,6 +209,37 @@ pk jobs watch <jobID>
 
 `pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm` 均支持 `--json`；`task`、`share` 子命令也支持 `--json`，`jobs` 子命令除 `watch` 外同样支持。
 
+<a id="roadmap"></a>
+## 后续计划
+
+> 本节面向后续开发会话。开始新功能前，请先阅读 [项目知识库](docs/project-knowledge-base.md)。
+
+截至本文更新，主分支最新提交为 `80d41e9`，140 个测试通过。以下按优先级排列：
+
+| 优先级 | 任务 | 目标与验收 |
+|---|---|---|
+| P0 | 真实异步上传/下载验收 | 用真实账号执行 `pk jobs upload` + `pk worker`，确认 Job 从 pending → running → succeeded；下载内容与源文件一致；测试数据移入回收站 |
+| P1 | Cron 任务 CLI 入口 | 为 `JobScheduler` 增加 `pk cron add/ls/rm`；明确调度配置持久化方式（SQLite 表或 YAML）；触发后必须生成 Job |
+| P1 | 同步 ARCHITECTURE.md | 架构文档中的 tasks/storage 不再标为规划中；补充 Job 状态机、Worker 生命周期和 SQLite 说明 |
+| P2 | 细粒度上传/下载进度 | 使用 `CommandStream` 读取官方 CLI 输出，把实时进度写入 Job；失败和取消状态保持可观测 |
+| P2 | 最小 HTTP API | 仅在出现明确调用方时实现 health + jobs 提交/查询/取消；API Key 认证，默认只绑定 `127.0.0.1`，不做 HTTP 文件上传 |
+| P3 | 多账号 profile | 按 `PIKPAK_DIR` 隔离账号；两个账号可独立登录、列目录，互不覆盖凭证 |
+| P3 | CI 与发布 | GitHub Actions 运行 pytest/ruff/mypy；构建 wheel；`pip install .` 后 `pk --help` 可用 |
+
+### 暂不做
+
+- 完整的 FastAPI 文件、分享、传输接口：等 Web UI 或远程调用方明确后再做
+- Web UI、Docker、MCP 集成：不在当前范围
+- 永久删除回收站文件：官方 CLI 不支持
+- 多 Worker 共享登录会话：凭证由官方 CLI 管理，多进程登录需要单独设计
+
+### 开发前检查
+
+1. 阅读 [项目知识库](docs/project-knowledge-base.md)
+2. `git status` 确认工作区干净
+3. 运行 `pytest -q`、`ruff check .`、`mypy`
+4. 涉及真实云端操作时，先创建临时测试目录，结束后用 `pk rm` 移入回收站
+
 ## 配置
 
 默认配置可直接使用，不需要额外文件。需要自定义时：
@@ -236,7 +265,7 @@ PIKPAK_AUTOMATION_LOG_LEVEL=DEBUG
 入口层 (cli/api) -> 业务服务层 (services) -> 适配层 (adapters) / 存储层 (storage) -> 核心层 (core)
 ```
 
-后续加入异步任务后，会增加任务调度层 (tasks)。
+任务调度层 (tasks) 已接入 CLI 和 Worker；API 层仍待实现。
 
 ```text
 pikpak-automation/
@@ -250,8 +279,8 @@ pikpak-automation/
 │   ├── storage/               # SQLite 异步持久化
 │   └── core/                  # 配置、日志
 ├── tests/                     # 单元测试
-├── data/                      # 运行时日志（不提交）
-├── docs/                      # 参考文档
+├── data/                      # 运行时日志与 SQLite 数据库（不提交）
+├── docs/                      # 参考文档与项目知识库
 ├── pyproject.toml
 ├── .env.example
 ├── README.md
@@ -274,5 +303,6 @@ mypy
 
 ## 相关文档
 
+- 项目知识库：[docs/project-knowledge-base.md](docs/project-knowledge-base.md)
 - 官方 CLI 完整用法：[docs/pikpak-cli-reference.md](docs/pikpak-cli-reference.md)
 - 架构设计：[ARCHITECTURE.md](ARCHITECTURE.md)
