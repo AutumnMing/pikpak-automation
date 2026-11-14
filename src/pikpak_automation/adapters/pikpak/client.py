@@ -15,6 +15,7 @@ from .models import (
     PikPakFile,
     PikPakTask,
     RestoreResult,
+    ShareHistoryPage,
     ShareInfo,
     SharePage,
     TaskPage,
@@ -426,6 +427,18 @@ class PikPakClient:
         return self._mutation(
             ["share", "rm", *_as_id_list(share_ids, "分享 ID")], timeout=self.timeout
         )
+
+    def share_history(
+        self,
+        *,
+        limit: int = 20,
+        token: str | None = None,
+    ) -> ShareHistoryPage:
+        """分页列出分享保存记录。"""
+        args = ["share", "history", "-l", str(limit)]
+        if token:
+            args.extend(["--token", token])
+        return ShareHistoryPage.model_validate(self._json(args, timeout=self.timeout))
 
     # ---------- 内部命令封装 ----------
 

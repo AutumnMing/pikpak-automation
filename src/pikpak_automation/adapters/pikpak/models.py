@@ -145,6 +145,22 @@ class SharePage(PikPakModel):
     next_page_token: str | None = None
 
 
+class ShareHistoryRecord(PikPakModel):
+    """分享保存记录。"""
+
+    id: str
+    share_id: str | None = None
+    title: str | None = None
+    created: str | None = None
+
+
+class ShareHistoryPage(PikPakModel):
+    """分享保存记录的一页。"""
+
+    records: list[ShareHistoryRecord] = Field(default_factory=list)
+    next_page_token: str | None = None
+
+
 class RestoreResult(PikPakModel):
     """回收站恢复或分享保存的受理结果。"""
 

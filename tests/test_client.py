@@ -421,6 +421,30 @@ class TrashAndShareTests(ClientTestCase):
         with self.assertRaises(ValueError):
             self.client.create_share("f1", password="pw", random_password=True)
 
+    def test_share_history(self):
+        self.respond(
+            {
+                "records": [
+                    {
+                        "id": "r1",
+                        "share_id": "s1",
+                        "title": "T",
+                        "created": "2026-01-01",
+                    }
+                ],
+                "next_page_token": "n",
+            }
+        )
+
+        page = self.client.share_history(limit=5, token="tok")
+
+        self.assertEqual(page.records[0].id, "r1")
+        self.assertEqual(page.next_page_token, "n")
+        self.assertEqual(
+            self.executor.calls[0][0],
+            ["share", "history", "-l", "5", "--token", "tok", "-F", "json"],
+        )
+
 
 class AuthTests(ClientTestCase):
     def test_auth_status_logged_out(self):

@@ -10,12 +10,12 @@ PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现�
 - 设备码登录流程管理与 `pk` 命令行入口
 - 文件浏览、上传、下载、创建目录、移动、复制、删除
 - 云下载任务管理：`pk task add/ls/get/watch/rm`
+- 分享管理：`pk share create/ls/get/restore/rm/history`
 - YAML + 环境变量配置，loguru 日志（控制台 + 文件轮转）
 - pytest / ruff / mypy 质量检查
 
 ### 规划中
 
-- 分享管理（`pk share`）
 - 异步任务队列、Worker 池、Cron 调度
 - FastAPI HTTP API
 - 多账号 profile、登录会话持久化
@@ -123,7 +123,43 @@ pk task rm <taskID> --delete-files
 
 `pk task add -w` 会在创建后立即监控进度；`pk task watch` 持续输出任务状态，按 Ctrl+C 停止。`task rm --delete-files` 会同时删除任务关联文件，请谨慎使用。
 
-`pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm` 均支持 `--json`；`task` 子命令除 `watch` 外也支持 `--json`。
+### 分享管理
+
+创建分享：
+
+```bash
+pk share create <fileID>... -t "标题" -e 7 -P
+```
+
+- `-e` 有效期天数，`-1` 表示永久
+- `-p <code>` 自定义提取码，`-P` 使用随机提取码
+- `-r` 保存次数限制，`-1` 表示不限
+
+查看与管理：
+
+```bash
+pk share ls
+```
+
+```bash
+pk share get <shareID> -p <提取码>
+```
+
+```bash
+pk share restore <shareID> -p <提取码> --parent <folderID>
+```
+
+```bash
+pk share rm <shareID>
+```
+
+```bash
+pk share history
+```
+
+`share restore -f <id1,id2>` 可以只保存分享中的指定文件；`share history` 查看自己的保存记录。
+
+`pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm` 均支持 `--json`；`task` 与 `share` 子命令也支持 `--json`。
 
 ## 配置
 

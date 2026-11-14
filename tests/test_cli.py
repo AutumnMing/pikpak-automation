@@ -21,6 +21,12 @@ from pikpak_automation.adapters.pikpak.models import (
     FilePage,
     PikPakFile,
     PikPakTask,
+    RestoreResult,
+    ShareFile,
+    ShareHistoryPage,
+    ShareHistoryRecord,
+    ShareInfo,
+    SharePage,
     TaskPage,
     UploadResult,
 )
@@ -160,6 +166,7 @@ class CliTests(unittest.TestCase):
             "cp",
             "rm",
             "task",
+            "share",
         ):
             self.assertIn(command, result.output)
 
@@ -598,6 +605,171 @@ class CliTests(unittest.TestCase):
         self.assertIn("progress 100%", output)
         self.assertTrue(stream.closed)
         client.watch_task.assert_called_once_with("t1")
+
+    def test_share_create(self):
+        client = MagicMock(spec=PikPakClient)
+        client.create_share.return_value = ShareInfo(
+            share_id="s1",
+            share_url="https://example.com/s1",
+            pass_code="1234",
+            share_text="https://example.com/s1 1234",
+        )
+
+        result = self.invoke_client(
+            [
+                "share",
+                "create",
+                "f1",
+                "f2",
+                "-t",
+                "Movie",
+                "-e",
+                "7",
+                "-P",
+                "-r",
+                "10",
+            ],
+            client,
+        )
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("s1", output)
+        self.assertIn("https://example.com/s1", output)
+        self.assertIn("1234", output)
+        self.assertIn("分享文本", output)
+        client.create_share.assert_called_once_with(
+            ["f1", "f2"],
+            title="Movie",
+            expiration=7,
+            password=None,
+            random_password=True,
+            restore_limit=10,
+        )
+
+    def test_share_create_json(self):
+        client = MagicMock(spec=PikPakClient)
+        client.create_share.return_value = ShareInfo(share_id="s1", pass_code="1234")
+
+        result = self.invoke_client(
+            ["share", "create", "f1", "--json"],
+            client,
+        )
+
+        self.assertEqual(result.exit_code, 0)
+        payload = json.loads(result.output)
+        self.assertEqual(payload["share_id"], "s1")
+        self.assertEqual(payload["pass_code"], "1234")
+
+    def test_share_ls(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_shares.return_value = SharePage(
+            shares=[ShareInfo(share_id="s1", title="T", status="OK", views=3)],
+            next_page_token="next",
+        )
+
+        result = self.invoke_client(["share", "ls", "-l", "5"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("s1", output)
+        self.assertIn("T", output)
+        self.assertIn("下一页令牌", output)
+        client.list_shares.assert_called_once_with(limit=5, token=None)
+
+    def test_share_get(self):
+        client = MagicMock(spec=PikPakClient)
+        client.get_share.return_value = ShareInfo(
+            title="T",
+            status="OK",
+            views=2,
+            file_list=[ShareFile(id="f1", name="movie.mp4", kind="file", size="1 MB")],
+        )
+
+        result = self.invoke_client(
+            ["share", "get", "s1", "-p", "pw", "--parent", "p1"],
+            client,
+        )
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("movie.mp4", output)
+        self.assertIn("文件列表", output)
+        client.get_share.assert_called_once_with(
+            "s1",
+            password="pw",
+            parent_id="p1",
+            limit=100,
+            token=None,
+        )
+
+    def test_share_restore(self):
+        client = MagicMock(spec=PikPakClient)
+        client.restore_share.return_value = RestoreResult(
+            restore_status="accepted",
+            file_id="f1",
+            restore_task_id="rt1",
+        )
+
+        result = self.invoke_client(
+            [
+                "share",
+                "restore",
+                "s1",
+                "-p",
+                "pw",
+                "--parent",
+                "p1",
+                "-f",
+                "f1,f2",
+            ],
+            client,
+        )
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("accepted", output)
+        self.assertIn("rt1", output)
+        client.restore_share.assert_called_once_with(
+            "s1",
+            password="pw",
+            parent_id="p1",
+            file_ids="f1,f2",
+        )
+
+    def test_share_rm(self):
+        client = MagicMock(spec=PikPakClient)
+        client.delete_shares.return_value = {"status": "ok"}
+
+        result = self.invoke_client(["share", "rm", "s1", "s2"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("已删除分享", output)
+        client.delete_shares.assert_called_once_with(["s1", "s2"])
+
+    def test_share_history(self):
+        client = MagicMock(spec=PikPakClient)
+        client.share_history.return_value = ShareHistoryPage(
+            records=[
+                ShareHistoryRecord(
+                    id="r1",
+                    share_id="s1",
+                    title="T",
+                    created="2026-01-01",
+                )
+            ],
+            next_page_token="next",
+        )
+
+        result = self.invoke_client(["share", "history", "-l", "5"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("s1", output)
+        self.assertIn("T", output)
+        self.assertIn("下一页令牌", output)
+        client.share_history.assert_called_once_with(limit=5, token=None)
 
 
 if __name__ == "__main__":
