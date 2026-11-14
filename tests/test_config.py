@@ -24,12 +24,14 @@ class SettingsTests(unittest.TestCase):
             {
                 "PIKPAK_AUTOMATION_LOG_LEVEL": "DEBUG",
                 "PIKPAK_AUTOMATION_API_PORT": "9000",
+                "PIKPAK_AUTOMATION_API_KEY": "env-secret",
             },
         ):
             settings = Settings()
 
         self.assertEqual(settings.log_level, "DEBUG")
         self.assertEqual(settings.api_port, 9000)
+        self.assertEqual(settings.api_key, "env-secret")
 
     def test_yaml_override(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     pikpak_timeout: float | None = 60.0
     api_host: str = "127.0.0.1"
     api_port: int = 8000
+    api_key: str | None = None
     worker_concurrency: int = 2
 
     @property

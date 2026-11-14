@@ -36,19 +36,20 @@
 - 本地异步任务：`pk jobs`、`pk worker`
 - SQLite 持久化、失败重试、取消、进程重启恢复
 - Cron 定时任务：`pk cron add/ls/rm`，Worker 启动时加载已启用调度
+- 细粒度上传/下载进度：解析官方 CLI 进度条，实时写入 Job，取消时终止子进程
+- 最小 HTTP API：`pk api`，health + 任务提交/查询/取消，API Key 认证
 - 真实异步上传/下载验收（2026-11-14）
 - 配置、loguru 日志、pytest/ruff/mypy
 
 ### 规划中
 
-- 细粒度上传/下载进度
-- 最小 HTTP API（仅在出现明确调用方时）
 - 多账号 profile
+- CI 与发布
 
 ### 当前基线
 
 - 主分支提交：以 `git log --oneline -1` 为准
-- 测试数量：151
+- 测试数量：176
 - 代码质量：ruff、格式检查、mypy 全部通过
 - P0 真实异步上传/下载验收已通过（2026-11-14）
 - 详细路线图见 README 的 [后续计划](../README.md#roadmap)
@@ -61,6 +62,7 @@
 | `src/pikpak_automation/adapters/pikpak/executor.py` | `CommandExecutor`、`CommandStream`、CLI 路径解析、超时与终止 |
 | `src/pikpak_automation/adapters/pikpak/client.py` | `PikPakClient`、`PikPakError`、认证错误映射、JSON/纯文本兼容 |
 | `src/pikpak_automation/adapters/pikpak/models.py` | 文件、任务、分享、上传结果等 Pydantic 模型 |
+| `src/pikpak_automation/adapters/pikpak/progress.py` | 官方 CLI 进度条解析（百分比与阶段提示） |
 | `src/pikpak_automation/core/config.py` | `Settings`、YAML/环境变量加载、默认路径 |
 | `src/pikpak_automation/core/logging.py` | loguru 配置、标准库 logging 转发 |
 | `src/pikpak_automation/services/auth.py` | 登录会话状态机、Device Flow 轮询、登出 |
@@ -76,6 +78,10 @@
 | `src/pikpak_automation/tasks/handlers.py` | upload/download 内置处理器 |
 | `src/pikpak_automation/tasks/scheduler.py` | `JobScheduler`、Cron 校验、APScheduler 集成 |
 | `src/pikpak_automation/cli/main.py` | `pk` Typer 入口与所有子命令 |
+| `src/pikpak_automation/api/app.py` | FastAPI 应用工厂与 lifespan |
+| `src/pikpak_automation/api/routes.py` | `/api/v1/jobs` 提交、查询、取消路由 |
+| `src/pikpak_automation/api/dependencies.py` | API Key 校验与任务仓储依赖 |
+| `src/pikpak_automation/api/schemas.py` | API 请求/响应模型 |
 | `tests/` | 单元测试与 CLI 测试 |
 | `docs/pikpak-cli-reference.md` | 官方 CLI 完整用法 |
 | `config/settings.example.yaml` | 应用配置模板 |
@@ -96,7 +102,13 @@ CLI jobs/worker
     -> tasks/handlers
       -> services/TransferService
         -> PikPakClient
+
+HTTP API (api/app.py)
+  -> api/routes.py
+    -> storage/JobRepository -> SQLite
 ```
+
+API 只提交与查询任务；任务执行仍由 `pk worker` 通过 `TaskManager` + handlers 完成。
 
 依赖原则：
 
@@ -121,7 +133,9 @@ CLI jobs/worker
 - Windows 下使用 `CREATE_NO_WINDOW`。
 - 可执行文件解析顺序：显式构造参数 -> `PIKPAK_CLI_PATH` -> `PATH` -> `~/.pikpak/pikpak.exe`。
 - 超时抛 `CommandTimeoutError`，携带部分输出。
-- `CommandStream` 暴露 `process`、`wait()`、`close()`，可终止子进程。
+- `CommandStream` 暴露 `process`、`read_event(timeout)`、`ended`、`wait()`、`close()`，可终止子进程。
+- 读取线程按 `\r` 和 `\n` 同时分行，兼容官方 CLI 进度条的回车刷新。
+- `read_event(timeout)` 超时返回 `None`，调用方据此轮询取消标记；`ended` 为真表示流真正结束。
 
 `PikPakClient`：
 
@@ -155,7 +169,7 @@ CLI jobs/worker
 |---|---|
 | `AuthService` | `start_login`、`poll_login`、`get_status`、`ensure_authenticated`、`cancel_login`、`logout` |
 | `FileService` | `list_files`、`iter_files`、`get_file`、`create_folder`、`move`、`copy`、`rename`、`delete`、`star`、`unstar`、`list_trash`、`restore_trash` |
-| `TransferService` | `upload`、`download`、`download_urls`、`play_url` |
+| `TransferService` | `upload`、`download`、`upload_with_progress`、`download_with_progress`、`download_urls`、`play_url` |
 | `CloudTaskService` | `add`、`list_tasks`、`iter_tasks`、`get`、`delete`、`watch` |
 | `ShareService` | `create`、`list_shares`、`get`、`restore`、`delete`、`history` |
 
@@ -196,7 +210,13 @@ CLI jobs/worker
 - `upload` payload：`path`、`parent_id`、`name`、`parallel`、`part_size`
 - `download` payload：`file_id`、`output`、`parallel`
 - 通过 `asyncio.to_thread` 调用同步的 `TransferService`
-- 进度目前只有阶段性的 5% / 100%
+- 使用 `upload_with_progress` / `download_with_progress` 读取 `CommandStream`：
+  - `adapters/pikpak/progress.py` 解析百分比与阶段提示
+  - 进度经线程安全队列回到事件循环，按 ≥1% 或 ≥1 秒节流写库
+  - 运行中最多写 99%，100% 只在成功后写入
+  - 后台协程每 0.5 秒检查 `cancelled()`，置位 `threading.Event` 后由服务终止子进程
+  - 取消后 handler 返回 `{"cancelled": True}`；仓储已把状态置为 cancelled，`mark_succeeded` 不会覆盖
+- 失败仍按原有重试机制处理，`error` 字段保留 CLI 输出
 
 `JobScheduler`：
 
@@ -232,6 +252,21 @@ CLI jobs/worker
 - 控制台 + `data/logs/app.log`，10MB 轮转，保留 7 天。
 - `data/` 和 `downloads/` 已加入 `.gitignore`。
 
+### 4.8 最小 HTTP API
+
+- `pk api [--host] [--port]` 用 uvicorn 启动 `api.create_app(settings)`，默认 `127.0.0.1:8000`。
+- 路由前缀 `/api/v1`，只操作任务：
+  - `POST /jobs`：提交 upload/download，返回 202 + `JobInfo`
+  - `GET /jobs`：按 `status`、`kind`、`limit` 列出
+  - `GET /jobs/{id}`：查询状态与实时进度
+  - `POST /jobs/{id}/cancel`：取消 pending/running；已结束返回 409
+  - `GET /health`：公开，不返回账号或任务信息
+- 鉴权：`X-API-Key` 与 `Settings.api_key` 用 `secrets.compare_digest` 比较。
+- 未配置 `api_key` 时受保护接口返回 503，`pk api` 拒绝启动，属于失败关闭。
+- 数据库随 lifespan 初始化与释放；API 不执行任务，任务仍由 `pk worker` 消费。
+- 不做 HTTP 文件上传；`payload.path` 是 Worker 所在机器的本地路径。
+- 路由通过 `JobRepository` 提交/查询，与 `pk jobs` 的管理语义一致。
+
 <a id="cli-map"></a>
 ## 5. CLI 命令地图
 
@@ -251,6 +286,7 @@ CLI jobs/worker
 | `pk jobs` | `upload/download/ls/get/cancel/watch` | 本地异步任务 |
 | `pk cron` | `add/ls/rm` | Cron 定时任务 |
 | `pk worker` | - | 启动 Worker 和 Cron 调度，支持 `--workers/--once/--poll-interval` |
+| `pk api` | - | 启动最小 HTTP API，支持 `--host/--port` |
 
 <a id="job-state"></a>
 ## 6. Job 状态机
@@ -285,8 +321,9 @@ running -> pending    (Worker 重启, recover_running)
 | `database_url` | `sqlite+aiosqlite:///data/pikpak.db` | 任务数据库 |
 | `pikpak_cli_path` | `None` | 官方 CLI 路径 |
 | `pikpak_timeout` | `60` | 单次命令超时秒数 |
-| `api_host` | `127.0.0.1` | 未来 API 绑定地址 |
-| `api_port` | `8000` | 未来 API 端口 |
+| `api_host` | `127.0.0.1` | `pk api` 绑定地址 |
+| `api_port` | `8000` | `pk api` 监听端口 |
+| `api_key` | `None` | HTTP API 的 `X-API-Key`；未设置时 API 拒绝服务 |
 | `worker_concurrency` | `2` | Worker 默认并发数 |
 
 环境变量示例：
@@ -302,7 +339,7 @@ PIKPAK_AUTOMATION_DATABASE_URL=sqlite+aiosqlite:///data/pikpak.db
 <a id="testing"></a>
 ## 8. 测试与质量
 
-当前测试：151 个，全部通过。
+当前测试：176 个，全部通过。
 
 运行方式：
 
@@ -324,6 +361,8 @@ mypy
 - 服务层：`MagicMock(spec=PikPakClient)` 验证参数与返回值
 - CLI：Typer `CliRunner` + 打补丁的 `_build_client` / `_build_auth_service` / `get_settings`
 - 存储与任务：`unittest.IsolatedAsyncioTestCase`，使用临时文件 SQLite；内存 SQLite 仅用于简单存储测试
+- HTTP API：`fastapi.testclient.TestClient`（会运行 lifespan）+ 临时文件 SQLite，覆盖鉴权与 404/409/422
+- 流式传输：`FakeStream` 按预设事件逐条返回，验证进度、取消与失败
 - 真实 CLI 测试：`RealCliTests` 只验证版本；完整 E2E 使用本地脚本，不进入提交
 
 注意：
@@ -399,6 +438,25 @@ P0 异步验收结果（2026-11-14）：
 - 测试文件与目录已移入回收站，根目录无残留
 - 本地 `data/pikpak.db` 中保留了两条 succeeded 测试 Job，可按需清理
 
+P2 细粒度进度验收（待人工执行）：
+
+1. `pk jobs upload <较大的本地文件>`，启动 `pk worker`。
+2. `pk jobs watch <jobID>` 应看到连续变化的百分比，而不是只有 0% 和 100%。
+3. 再次提交任务并在运行中 `pk jobs cancel <jobID>`：状态应为 cancelled，官方 CLI 子进程退出。
+4. 提交一个必失败的任务（例如不存在的 `--file-id`），确认 `error` 字段保留 CLI 输出且按 `--max-attempts` 重试。
+
+P2 HTTP API 验收（本地即可）：
+
+```bash
+PIKPAK_AUTOMATION_API_KEY=dev-secret pk api --port 8000
+```
+
+```bash
+curl -H "X-API-Key: dev-secret" http://127.0.0.1:8000/api/v1/jobs
+```
+
+再用 `POST /api/v1/jobs` 提交任务，配合 `pk worker` 观察 `GET /api/v1/jobs/{id}` 的进度变化。
+
 真实验收注意：
 
 - 不要在仓库中保存账号、邮箱、设备码、token 或凭证文件。
@@ -409,8 +467,10 @@ P0 异步验收结果（2026-11-14）：
 <a id="limitations"></a>
 ## 11. 已知限制与技术债
 
-- 上传/下载进度只有 5% / 100%，没有实时进度。
-- 取消操作无法中断正在 `to_thread` 中执行的阻塞 CLI 调用；结果会被丢弃，通过重启恢复。
+- 进度解析依赖官方 CLI 的文本进度条；CLI 升级若改变模板需要回归 `progress.py`。
+- 取消是协作式的，最长约 1 秒延迟；被终止的子进程不会自动清理 `.part` 残留文件。
+- API 未做 TLS 与限流；默认只适合本机或反向代理后的内部调用。
+- 取消操作无法中断 `asyncio.to_thread` 之外的阻塞代码；终止由流式读取循环完成。
 - 登录的 pending 会话只存在内存中；进程重启后需要重新发起，但已完成凭证不受影响。
 - 单账号：官方 CLI 凭证按操作系统用户隔离；多账号需要按 `PIKPAK_DIR` 做 profile。
 - SQLite 未启用 WAL；多进程写入可能短暂锁表。
@@ -419,7 +479,6 @@ P0 异步验收结果（2026-11-14）：
 - Cron 表达式固定使用 UTC，暂不支持按调度指定时区。
 - Worker 停机期间错过的 Cron 触发不会补跑，只会在下一个匹配时间执行。
 - 失败重试没有退避，可能快速消耗尝试次数。
-- HTTP API 未实现；`api/`、`api/routes/` 为空。
 - 测试主要使用 fake，真实 E2E 不是自动化回归测试的一部分。
 - `run_once` 与 `run_forever` 不应同时使用。
 
@@ -448,6 +507,7 @@ P0 异步验收结果（2026-11-14）：
 ## 13. 相关文档
 
 - [README](../README.md)：功能状态、CLI 用法、后续计划
+- [P2 任务计划](p2-task-plan.md)：细粒度进度与 HTTP API 的方案和验收
 - [官方 CLI 完整用法](pikpak-cli-reference.md)
 - [架构设计](../ARCHITECTURE.md)
 - [配置模板](../config/settings.example.yaml)

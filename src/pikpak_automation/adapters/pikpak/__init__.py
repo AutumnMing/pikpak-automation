@@ -22,6 +22,7 @@ from .models import (
     TaskPage,
     UploadResult,
 )
+from .progress import ProgressUpdate, parse_progress_line
 
 __all__ = [
     "AccountInfo",
@@ -37,6 +38,7 @@ __all__ = [
     "PikPakError",
     "PikPakFile",
     "PikPakTask",
+    "ProgressUpdate",
     "RestoreResult",
     "ShareFile",
     "ShareInfo",
@@ -44,4 +46,5 @@ __all__ = [
     "StreamEvent",
     "TaskPage",
     "UploadResult",
+    "parse_progress_line",
 ]

@@ -13,7 +13,7 @@ from .auth import (
 from .cloud_task_service import CloudTaskService
 from .file_service import FileKind, FileService, UrlType
 from .share_service import ShareService
-from .transfer_service import TransferService
+from .transfer_service import TransferCancelled, TransferService
 
 __all__ = [
     "AuthService",
@@ -28,6 +28,7 @@ __all__ = [
     "LoginSessionView",
     "LoginState",
     "ShareService",
+    "TransferCancelled",
     "TransferService",
     "UrlType",
 ]
