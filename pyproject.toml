@@ -33,6 +33,10 @@ dev = [
     "mypy>=1.10,<2",
 ]
 
+[project.scripts]
+pk = "pikpak_automation.cli.main:run"
+pikpak-automation = "pikpak_automation.cli.main:run"
+
 [tool.setuptools]
 include-package-data = false
 
