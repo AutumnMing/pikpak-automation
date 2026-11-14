@@ -1,0 +1,11 @@
+# 复制为 config/settings.yaml 后按需修改
+app_name: pikpak-automation
+data_dir: data
+log_level: INFO
+# log_dir: data/logs
+database_url: sqlite+aiosqlite:///data/pikpak.db
+# pikpak_cli_path: C:\Users\you\.pikpak\pikpak.exe
+pikpak_timeout: 60
+api_host: 127.0.0.1
+api_port: 8000
+worker_concurrency: 2

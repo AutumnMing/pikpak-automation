@@ -1,15 +1,26 @@
 """pk CLI 单元测试。"""
 
+import json
 import unittest
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from typer.testing import CliRunner, Result
 
-from pikpak_automation.adapters.pikpak.client import PikPakError
-from pikpak_automation.adapters.pikpak.models import AccountInfo
+from pikpak_automation.adapters.pikpak.client import (
+    PikPakAuthenticationError,
+    PikPakClient,
+    PikPakError,
+)
+from pikpak_automation.adapters.pikpak.models import (
+    AccountInfo,
+    FilePage,
+    PikPakFile,
+    UploadResult,
+)
 from pikpak_automation.cli.main import app
 from pikpak_automation.services.auth import (
     AuthStatus,
@@ -104,18 +115,33 @@ class FakeAuthService:
 
 
 class CliTests(unittest.TestCase):
-    def invoke(self, args: Sequence[str], fake: FakeAuthService) -> Result:
+    def invoke_auth(self, args: Sequence[str], fake: FakeAuthService) -> Result:
         with (
-            patch("pikpak_automation.cli.main.AuthService", return_value=fake),
+            patch("pikpak_automation.cli.main._build_auth_service", return_value=fake),
             patch("pikpak_automation.cli.main._sleep"),
         ):
             return runner.invoke(app, list(args))
 
-    def test_help_lists_login_command(self):
+    def invoke_client(self, args: Sequence[str], client: Any) -> Result:
+        with patch("pikpak_automation.cli.main._build_client", return_value=client):
+            return runner.invoke(app, list(args))
+
+    def test_help_lists_commands(self):
         result = runner.invoke(app, ["--help"])
 
         self.assertEqual(result.exit_code, 0)
-        self.assertIn("login", result.output)
+        for command in (
+            "login",
+            "status",
+            "ls",
+            "upload",
+            "download",
+            "mkdir",
+            "mv",
+            "cp",
+            "rm",
+        ):
+            self.assertIn(command, result.output)
 
     def test_login_success(self):
         fake = FakeAuthService(
@@ -124,7 +150,7 @@ class CliTests(unittest.TestCase):
             _status(),
         )
 
-        result = self.invoke(
+        result = self.invoke_auth(
             [
                 "login",
                 "--label",
@@ -156,7 +182,7 @@ class CliTests(unittest.TestCase):
     def test_login_already_authorized(self):
         fake = FakeAuthService(_authorized(), [], _status())
 
-        result = self.invoke(["login"], fake)
+        result = self.invoke_auth(["login"], fake)
         output = _output(result)
 
         self.assertEqual(result.exit_code, 0, output)
@@ -167,7 +193,7 @@ class CliTests(unittest.TestCase):
     def test_login_expired_returns_failure(self):
         fake = FakeAuthService(_pending(), [_expired()], AuthStatus(logged_in=False))
 
-        result = self.invoke(["login"], fake)
+        result = self.invoke_auth(["login"], fake)
         output = _output(result)
 
         self.assertEqual(result.exit_code, 1, output)
@@ -177,7 +203,7 @@ class CliTests(unittest.TestCase):
     def test_login_denied_returns_failure(self):
         fake = FakeAuthService(_pending(), [_failed()], AuthStatus(logged_in=False))
 
-        result = self.invoke(["login"], fake)
+        result = self.invoke_auth(["login"], fake)
         output = _output(result)
 
         self.assertEqual(result.exit_code, 1, output)
@@ -187,7 +213,7 @@ class CliTests(unittest.TestCase):
     def test_login_ctrl_c_cancels(self):
         fake = FakeAuthService(_pending(), [_pending()], AuthStatus(logged_in=False))
         with (
-            patch("pikpak_automation.cli.main.AuthService", return_value=fake),
+            patch("pikpak_automation.cli.main._build_auth_service", return_value=fake),
             patch("pikpak_automation.cli.main._sleep", side_effect=KeyboardInterrupt),
         ):
             result = runner.invoke(app, ["login"])
@@ -200,7 +226,7 @@ class CliTests(unittest.TestCase):
     def test_login_force_flag(self):
         fake = FakeAuthService(_pending(), [_authorized()], _status())
 
-        result = self.invoke(["login", "--force"], fake)
+        result = self.invoke_auth(["login", "--force"], fake)
 
         self.assertEqual(result.exit_code, 0)
         assert fake.start_kwargs is not None
@@ -212,12 +238,211 @@ class CliTests(unittest.TestCase):
             start_error=PikPakError("network down", code="NETWORK_ERROR"),
         )
 
-        result = self.invoke(["login"], fake)
+        result = self.invoke_auth(["login"], fake)
         output = _output(result)
 
         self.assertEqual(result.exit_code, 1, output)
         self.assertIn("登录失败", output)
         self.assertIn("network down", output)
+
+    def test_status_logged_in(self):
+        fake = FakeAuthService(_authorized(), [], _status())
+
+        result = self.invoke_auth(["status"], fake)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("已登录", output)
+        self.assertIn("tester", output)
+
+    def test_status_logged_out_exits_nonzero(self):
+        fake = FakeAuthService(_pending(), [], AuthStatus(logged_in=False))
+
+        result = self.invoke_auth(["status"], fake)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 1, output)
+        self.assertIn("未登录", output)
+
+    def test_status_json(self):
+        fake = FakeAuthService(_authorized(), [], _status())
+
+        result = self.invoke_auth(["status", "--json"], fake)
+
+        self.assertEqual(result.exit_code, 0)
+        payload = json.loads(result.output)
+        self.assertTrue(payload["logged_in"])
+        self.assertEqual(payload["account"]["name"], "tester")
+
+    def test_ls_human(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_files.return_value = FilePage(
+            files=[PikPakFile(id="f1", name="movie.mp4", kind="file", size="1 MB")],
+            next_page_token="next",
+        )
+
+        result = self.invoke_client(["ls", "folder1", "-l", "50", "--type", "file"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("movie.mp4", output)
+        self.assertIn("下一页令牌", output)
+        client.list_files.assert_called_once_with("folder1", limit=50, token=None, kind="file")
+
+    def test_ls_json(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_files.return_value = FilePage(
+            files=[PikPakFile(id="f1", name="movie.mp4", kind="file")]
+        )
+
+        result = self.invoke_client(["ls", "--json"], client)
+
+        self.assertEqual(result.exit_code, 0)
+        payload = json.loads(result.output)
+        self.assertEqual(payload["files"][0]["name"], "movie.mp4")
+
+    def test_ls_auth_error_suggests_login(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_files.side_effect = PikPakAuthenticationError(
+            "未登录",
+            code="UNAUTHENTICATED",
+            hint="Run 'pikpak auth login'",
+        )
+
+        result = self.invoke_client(["ls"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 1, output)
+        self.assertIn("错误", output)
+        self.assertIn("pk login", output)
+
+    def test_upload_human(self):
+        client = MagicMock(spec=PikPakClient)
+        client.upload.return_value = UploadResult(
+            file_id="f1",
+            name="movie.mp4",
+            instant_upload=True,
+        )
+
+        result = self.invoke_client(["upload", "movie.mp4", "-p", "p1", "-w"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("上传完成", output)
+        self.assertIn("秒传", output)
+        client.upload.assert_called_once_with(
+            Path("movie.mp4"),
+            parent_id="p1",
+            name=None,
+            wait=True,
+            parallel=3,
+            part_size=None,
+            timeout=None,
+        )
+
+    def test_upload_json(self):
+        client = MagicMock(spec=PikPakClient)
+        client.upload.return_value = UploadResult(file_id="f1", name="movie.mp4")
+
+        result = self.invoke_client(["upload", "movie.mp4", "--json"], client)
+
+        self.assertEqual(result.exit_code, 0)
+        payload = json.loads(result.output)
+        self.assertEqual(payload["file_id"], "f1")
+
+    def test_download_human(self):
+        client = MagicMock(spec=PikPakClient)
+        client.download.return_value = [Path("downloads/movie.mp4")]
+
+        result = self.invoke_client(["download", "f1"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("已保存", output)
+        client.download.assert_called_once_with(["f1"], output=None, parallel=8, timeout=None)
+
+    def test_download_json(self):
+        client = MagicMock(spec=PikPakClient)
+        client.download.return_value = [Path("a.mp4"), Path("b.mp4")]
+
+        result = self.invoke_client(["download", "f1", "f2", "--json"], client)
+
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(json.loads(result.output), ["a.mp4", "b.mp4"])
+
+    def test_mkdir(self):
+        client = MagicMock(spec=PikPakClient)
+        client.create_folder.return_value = {"id": "new"}
+
+        result = self.invoke_client(["mkdir", "Movies", "-p", "p1"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("已创建文件夹", output)
+        client.create_folder.assert_called_once_with("Movies", parent_id="p1")
+
+    def test_mkdir_json(self):
+        client = MagicMock(spec=PikPakClient)
+        client.create_folder.return_value = {"id": "new"}
+
+        result = self.invoke_client(["mkdir", "Movies", "--json"], client)
+
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(json.loads(result.output), {"id": "new"})
+
+    def test_mv_splits_sources_and_target(self):
+        client = MagicMock(spec=PikPakClient)
+        client.move.return_value = {"status": "ok"}
+
+        result = self.invoke_client(["mv", "a", "b", "p2"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("已移动 2 项", output)
+        client.move.assert_called_once_with(["a", "b"], "p2")
+
+    def test_mv_to_root_with_empty_target(self):
+        client = MagicMock(spec=PikPakClient)
+        client.move.return_value = {"status": "ok"}
+
+        result = self.invoke_client(["mv", "a", ""], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("根目录", output)
+        client.move.assert_called_once_with(["a"], "")
+
+    def test_cp(self):
+        client = MagicMock(spec=PikPakClient)
+        client.copy.return_value = {"status": "ok"}
+
+        result = self.invoke_client(["cp", "a", "p2"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("已复制 1 项", output)
+        client.copy.assert_called_once_with(["a"], "p2")
+
+    def test_rm(self):
+        client = MagicMock(spec=PikPakClient)
+        client.delete.return_value = {"status": "ok"}
+
+        result = self.invoke_client(["rm", "a", "b"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 0, output)
+        self.assertIn("回收站", output)
+        client.delete.assert_called_once_with(["a", "b"])
+
+    def test_mv_requires_target(self):
+        client = MagicMock(spec=PikPakClient)
+
+        result = self.invoke_client(["mv", "a"], client)
+        output = _output(result)
+
+        self.assertEqual(result.exit_code, 1, output)
+        self.assertIn("至少需要一个源 ID", output)
+        client.move.assert_not_called()
 
 
 if __name__ == "__main__":

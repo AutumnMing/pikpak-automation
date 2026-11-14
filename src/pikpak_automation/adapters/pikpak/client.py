@@ -172,32 +172,36 @@ class PikPakClient:
         args = ["mkdir", _require_id(name, "文件夹名称")]
         if parent_id:
             args.extend(["-p", parent_id])
-        return self._json(args, timeout=self.timeout)
+        return self._mutation(args, timeout=self.timeout)
 
     def move(self, file_ids: str | Sequence[str], target_folder_id: str = "") -> dict[str, Any]:
         """移动文件或文件夹，目标为空表示根目录。"""
-        return self._json(["mv", *_as_id_list(file_ids), target_folder_id], timeout=self.timeout)
+        return self._mutation(
+            ["mv", *_as_id_list(file_ids), target_folder_id], timeout=self.timeout
+        )
 
     def copy(self, file_ids: str | Sequence[str], target_folder_id: str = "") -> dict[str, Any]:
         """复制文件或文件夹，目标为空表示根目录。"""
-        return self._json(["cp", *_as_id_list(file_ids), target_folder_id], timeout=self.timeout)
+        return self._mutation(
+            ["cp", *_as_id_list(file_ids), target_folder_id], timeout=self.timeout
+        )
 
     def rename(self, file_id: str, new_name: str) -> dict[str, Any]:
         """重命名文件或文件夹。"""
         args = ["rename", _require_id(file_id), _require_id(new_name, "新名称")]
-        return self._json(args, timeout=self.timeout)
+        return self._mutation(args, timeout=self.timeout)
 
     def delete(self, file_ids: str | Sequence[str]) -> dict[str, Any]:
         """把文件或文件夹移入回收站。"""
-        return self._json(["rm", *_as_id_list(file_ids)], timeout=self.timeout)
+        return self._mutation(["rm", *_as_id_list(file_ids)], timeout=self.timeout)
 
     def star(self, file_id: str) -> dict[str, Any]:
         """收藏文件。"""
-        return self._json(["star", _require_id(file_id)], timeout=self.timeout)
+        return self._mutation(["star", _require_id(file_id)], timeout=self.timeout)
 
     def unstar(self, file_id: str) -> dict[str, Any]:
         """取消收藏。"""
-        return self._json(["unstar", _require_id(file_id)], timeout=self.timeout)
+        return self._mutation(["unstar", _require_id(file_id)], timeout=self.timeout)
 
     # ---------- 上传与下载 ----------
 
@@ -320,7 +324,7 @@ class PikPakClient:
         args = ["task", "rm", *_as_id_list(task_ids, "任务 ID")]
         if delete_files:
             args.append("--delete-files")
-        return self._json(args, timeout=self.timeout)
+        return self._mutation(args, timeout=self.timeout)
 
     def watch_task(self, task_id: str) -> CommandStream:
         """实时监听任务状态，返回可迭代的命令流。"""
@@ -419,7 +423,9 @@ class PikPakClient:
 
     def delete_shares(self, share_ids: str | Sequence[str]) -> dict[str, Any]:
         """删除一个或多个分享。"""
-        return self._json(["share", "rm", *_as_id_list(share_ids, "分享 ID")], timeout=self.timeout)
+        return self._mutation(
+            ["share", "rm", *_as_id_list(share_ids, "分享 ID")], timeout=self.timeout
+        )
 
     # ---------- 内部命令封装 ----------
 
@@ -438,6 +444,20 @@ class PikPakClient:
         if isinstance(error, dict):
             raise _error_from_payload(error, result.returncode)
         return payload
+
+    def _mutation(self, args: Sequence[str], *, timeout: float | None) -> dict[str, Any]:
+        """执行变更命令，兼容 JSON 与纯文本两种输出。"""
+        result = self._executor.execute([*args, "-F", "json"], timeout=timeout)
+        if not result.ok:
+            raise _error_from_result(result)
+        payload = _load_json(result.stdout)
+        if payload is not None:
+            error = payload.get("error")
+            if isinstance(error, dict):
+                raise _error_from_payload(error, result.returncode)
+            return payload
+        text = (result.stdout or result.stderr).strip()
+        return {"status": "ok", "message": text} if text else {"status": "ok"}
 
     def _run(self, args: Sequence[str], *, timeout: float | None) -> CommandResult:
         result = self._executor.execute(args, timeout=timeout)

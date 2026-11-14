@@ -1,17 +1,31 @@
-"""pikpak-automation 命令行入口。"""
+"""pikpak-automation 命令行入口."""
 
 from __future__ import annotations
 
 import contextlib
+import json
 import sys
 import time
-from typing import Annotated, NoReturn
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Annotated, Literal, NoReturn
 
 import typer
 
-from ..adapters.pikpak.executor import CommandExecutorError
+from ..adapters.pikpak.client import PikPakAuthenticationError, PikPakClient
+from ..adapters.pikpak.executor import CommandExecutor, CommandExecutorError
 from ..adapters.pikpak.models import AccountInfo
-from ..services.auth import AuthService, LoginFlowError, LoginSessionView, LoginState
+from ..core.config import Settings, get_settings
+from ..core.logging import configure_logging
+from ..services.auth import (
+    AuthService,
+    AuthStatus,
+    LoginFlowError,
+    LoginSessionView,
+    LoginState,
+)
+from ..services.file_service import FileService
+from ..services.transfer_service import TransferService
 
 app = typer.Typer(
     name="pk",
@@ -21,8 +35,10 @@ app = typer.Typer(
 
 
 def run() -> None:
-    """命令行入口，统一管道输出编码后启动 Typer。"""
+    """命令行入口, 统一输出编码并初始化日志."""
     _configure_output()
+    settings = get_settings()
+    configure_logging(settings)
     app()
 
 
@@ -57,7 +73,7 @@ def login(
     ] = None,
 ) -> None:
     """通过设备码授权登录 PikPak。"""
-    service = AuthService()
+    service = _build_auth_service(get_settings())
     try:
         view = service.start_login(label=label, scopes=scope, force=force)
         if view.state is LoginState.AUTHORIZED:
@@ -95,13 +111,242 @@ def login(
         raise typer.Exit(code=1) from exc
 
 
+@app.command()
+def status(
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """查看登录状态与账号信息。"""
+    with _command_errors():
+        info = _build_auth_service(get_settings()).get_status()
+        if json_output:
+            typer.echo(info.model_dump_json(indent=2))
+        elif info.logged_in:
+            _print_account_info(info)
+        else:
+            typer.secho("未登录，请运行 'pk login'", fg=typer.colors.YELLOW, err=True)
+        if not info.logged_in:
+            raise typer.Exit(code=1)
+
+
+@app.command("ls")
+def list_files(
+    folder_id: Annotated[str, typer.Argument(help="目录 ID，空表示根目录")] = "",
+    limit: Annotated[int, typer.Option("-l", "--limit", help="每页数量")] = 100,
+    token: Annotated[str | None, typer.Option("-t", "--token", help="翻页令牌")] = None,
+    kind: Annotated[
+        Literal["file", "folder"] | None,
+        typer.Option("--type", help="只看 file 或 folder"),
+    ] = None,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """列出目录内容。"""
+    with _command_errors():
+        page = FileService(_build_client(get_settings())).list_files(
+            folder_id,
+            limit=limit,
+            token=token,
+            kind=kind,
+        )
+        if json_output:
+            typer.echo(page.model_dump_json(indent=2))
+            return
+        if not page.files:
+            typer.echo("目录为空")
+        for item in page.files:
+            typer.echo(f"{item.kind or '-':<7} {item.size or '-':>10}  {item.id}  {item.name}")
+        if page.next_page_token:
+            typer.echo(f"\n下一页令牌：{page.next_page_token}")
+
+
+@app.command()
+def upload(
+    path: Annotated[Path, typer.Argument(help="本地文件或目录")],
+    parent_id: Annotated[str, typer.Option("-p", "--parent", help="目标文件夹 ID")] = "",
+    name: Annotated[str | None, typer.Option("-n", "--name", help="远端名称")] = None,
+    watch: Annotated[bool, typer.Option("-w", "--watch", help="等待处理完成")] = False,
+    parallel: Annotated[int, typer.Option("--parallel", help="并发分片数")] = 3,
+    part_size: Annotated[
+        str | None,
+        typer.Option("--part-size", help="分片大小，例如 8MB"),
+    ] = None,
+    timeout: Annotated[
+        float | None,
+        typer.Option("--timeout", help="超时秒数，默认不限制"),
+    ] = None,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """上传本地文件或目录。"""
+    with _command_errors():
+        result = TransferService(_build_client(get_settings())).upload(
+            path,
+            parent_id=parent_id,
+            name=name,
+            wait=watch,
+            parallel=parallel,
+            part_size=part_size,
+            timeout=timeout,
+        )
+        failed = result.failed or 0
+        if json_output:
+            typer.echo(result.model_dump_json(indent=2))
+        elif result.files:
+            typer.secho(
+                f"上传完成：成功 {result.succeeded or 0} / 共 {result.total or 0}，失败 {failed}",
+                fg=typer.colors.GREEN,
+            )
+        else:
+            suffix = "（秒传）" if result.instant_upload else ""
+            typer.secho(f"上传完成：{result.name or path.name}{suffix}", fg=typer.colors.GREEN)
+        if result.task_id:
+            typer.echo(f"任务 ID：{result.task_id}")
+        if failed:
+            raise typer.Exit(code=1)
+
+
+@app.command()
+def download(
+    file_ids: Annotated[list[str], typer.Argument(help="文件 ID，可传多个")],
+    output: Annotated[
+        Path | None,
+        typer.Option("-o", "--output", help="输出路径，仅单文件"),
+    ] = None,
+    parallel: Annotated[int, typer.Option("--parallel", help="每文件连接数 1-8")] = 8,
+    timeout: Annotated[
+        float | None,
+        typer.Option("--timeout", help="超时秒数，默认不限制"),
+    ] = None,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """下载文件到本地。"""
+    with _command_errors():
+        paths = TransferService(_build_client(get_settings())).download(
+            file_ids,
+            output=output,
+            parallel=parallel,
+            timeout=timeout,
+        )
+        if json_output:
+            typer.echo(json.dumps([str(item) for item in paths], ensure_ascii=False, indent=2))
+            return
+        for item in paths:
+            typer.secho(f"已保存：{item}", fg=typer.colors.GREEN)
+
+
+@app.command()
+def mkdir(
+    name: Annotated[str, typer.Argument(help="文件夹名称")],
+    parent_id: Annotated[str, typer.Option("-p", "--parent", help="父目录 ID")] = "",
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """创建文件夹。"""
+    with _command_errors():
+        result = FileService(_build_client(get_settings())).create_folder(name, parent_id=parent_id)
+        if json_output:
+            typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+            return
+        typer.secho(f"已创建文件夹：{name}", fg=typer.colors.GREEN)
+
+
+@app.command()
+def mv(
+    items: Annotated[
+        list[str],
+        typer.Argument(help="源 ID..., 最后一个是目标文件夹 ID"),
+    ],
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """移动文件或文件夹。"""
+    with _command_errors():
+        source_ids, target_id = _split_ids_and_target(items)
+        result = FileService(_build_client(get_settings())).move(source_ids, target_id)
+        if json_output:
+            typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+            return
+        target = target_id or "根目录"
+        typer.secho(f"已移动 {len(source_ids)} 项到 {target}", fg=typer.colors.GREEN)
+
+
+@app.command()
+def cp(
+    items: Annotated[
+        list[str],
+        typer.Argument(help="源 ID..., 最后一个是目标文件夹 ID"),
+    ],
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """复制文件或文件夹。"""
+    with _command_errors():
+        source_ids, target_id = _split_ids_and_target(items)
+        result = FileService(_build_client(get_settings())).copy(source_ids, target_id)
+        if json_output:
+            typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+            return
+        target = target_id or "根目录"
+        typer.secho(f"已复制 {len(source_ids)} 项到 {target}", fg=typer.colors.GREEN)
+
+
+@app.command()
+def rm(
+    file_ids: Annotated[list[str], typer.Argument(help="要删除的文件或文件夹 ID")],
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """把文件或文件夹移入回收站。"""
+    with _command_errors():
+        if not file_ids:
+            raise ValueError("至少需要一个文件 ID")
+        result = FileService(_build_client(get_settings())).delete(file_ids)
+        if json_output:
+            typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+            return
+        typer.secho(f"已移入回收站：{len(file_ids)} 项", fg=typer.colors.GREEN)
+
+
+@contextlib.contextmanager
+def _command_errors() -> Iterator[None]:
+    try:
+        yield
+    except PikPakAuthenticationError as exc:
+        typer.secho(f"错误：{exc}", fg=typer.colors.RED, err=True)
+        typer.secho("请先运行 'pk login' 完成登录", fg=typer.colors.YELLOW, err=True)
+        raise typer.Exit(code=1) from exc
+    except (CommandExecutorError, LoginFlowError, OSError, ValueError) as exc:
+        typer.secho(f"错误：{exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+
+
+def _split_ids_and_target(items: list[str]) -> tuple[list[str], str]:
+    if len(items) < 2:
+        raise ValueError("至少需要一个源 ID 和一个目标文件夹 ID")
+    return items[:-1], items[-1]
+
+
+def _build_client(settings: Settings) -> PikPakClient:
+    executor = CommandExecutor(executable=settings.pikpak_cli_path)
+    return PikPakClient(executor, timeout=settings.pikpak_timeout)
+
+
+def _build_auth_service(settings: Settings) -> AuthService:
+    return AuthService(_build_client(settings))
+
+
 def _print_account(service: AuthService, message: str) -> None:
     try:
-        status = service.get_status()
+        info = service.get_status()
     except CommandExecutorError:
         typer.secho(message, fg=typer.colors.GREEN)
         return
-    typer.secho(f"{message}：{_account_label(status.account)}", fg=typer.colors.GREEN)
+    typer.secho(f"{message}：{_account_label(info.account)}", fg=typer.colors.GREEN)
+
+
+def _print_account_info(info: AuthStatus) -> None:
+    account = info.account
+    typer.secho(f"已登录：{_account_label(account)}", fg=typer.colors.GREEN)
+    if account is None:
+        return
+    if account.email:
+        typer.echo(f"邮箱：{account.email}")
+    if account.user_id:
+        typer.echo(f"用户 ID：{account.user_id}")
 
 
 def _account_label(account: AccountInfo | None) -> str:

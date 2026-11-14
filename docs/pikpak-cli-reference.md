@@ -164,6 +164,8 @@ pikpak share ls --token <pageToken>
 - `--raw`：仅 `ls` 和 `get` 支持，直接透传 PikPak API 原始 JSON，包含精简输出被裁剪的字段。
 - 人类可读输出中的 `size`、`modified` 是展示字符串（如 `1.2 GB`、`2026-01-01 10:00`），**不要当数字或时间戳解析**。
 
+> 注意：`mkdir`、`mv`、`cp`、`rename`、`rm`、`star`、`unstar`、`task rm`、`share rm` 等变更命令即使加 `-F json` 也可能只输出纯文本（如 `Copied`、`Move-to-trash request accepted ...`）。自动化适配层需要同时兼容 JSON 与纯文本输出。
+
 ### 错误与退出码
 
 所有错误输出到 `stderr`，人类可读格式包含：

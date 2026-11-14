@@ -136,6 +136,14 @@ class FileOperationTests(ClientTestCase):
         self.assertEqual(self.executor.calls[0][0], ["cp", "a", "p1", "-F", "json"])
         self.assertEqual(self.executor.calls[1][0], ["rename", "a", "new-name", "-F", "json"])
 
+    def test_mutation_accepts_plain_text_output(self):
+        self.executor.responses.append(text_result("Copied"))
+
+        result = self.client.copy("a", "p1")
+
+        self.assertEqual(result, {"status": "ok", "message": "Copied"})
+        self.assertEqual(self.executor.calls[0][0], ["cp", "a", "p1", "-F", "json"])
+
     def test_delete_create_folder_and_star(self):
         self.executor.responses.extend([json_result({"status": "ok"}) for _ in range(4)])
 

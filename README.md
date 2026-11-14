@@ -1,36 +1,164 @@
 # pikpak-automation
 
-PikPak 网盘自动化工具，基于分层架构与端口适配器模式实现，支持批量上传下载、异步任务调度、CLI 命令行与 HTTP API 双入口。
+PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现。当前已完成官方 PikPak CLI 适配、设备码登录、文件浏览、上传下载和基础文件操作；异步任务调度与 HTTP API 仍在规划中。
 
-## ✨ 功能特性
-- 🔹 PikPak 网盘文件上传、下载、目录管理
-- 🔹 异步任务队列 + 多 Worker 并发执行，支持任务重试
-- 🔹 内置定时调度器，支持 Cron 表达式配置周期任务
-- 🔹 CLI 命令行工具与 RESTful API 双入口，适配不同场景
-- 🔹 结构化日志、统一异常体系、SQLite 持久化任务记录
-- 🔹 配置与代码分离，支持 YAML 配置 + 环境变量覆盖
+## 功能状态
 
-## 🏗️ 架构总览
-项目采用**分层架构 + 端口适配器模式**，核心业务逻辑与第三方 API 完全解耦，自上而下依赖方向严格单向。
+### 已实现
+
+- 官方 `pikpak` CLI 适配层（`CommandExecutor` + `PikPakClient`）
+- 设备码登录流程管理与 `pk` 命令行入口
+- 文件浏览、上传、下载、创建目录、移动、复制、删除
+- YAML + 环境变量配置，loguru 日志（控制台 + 文件轮转）
+- pytest / ruff / mypy 质量检查
+
+### 规划中
+
+- 云下载任务管理（`pk task`）
+- 分享管理（`pk share`）
+- 异步任务队列、Worker 池、Cron 调度
+- FastAPI HTTP API
+- 多账号 profile、登录会话持久化
+
+## 环境要求
+
+- Python >= 3.13
+- 已安装官方 PikPak CLI，可用 `pikpak version` 验证
+- macOS / Linux / Windows
+
+## 快速开始
+
+创建并激活虚拟环境：
+
+```bash
+python -m venv .venv
+source .venv/Scripts/activate
+```
+
+PowerShell 使用 `.venv\Scripts\Activate.ps1`。
+
+安装项目与开发依赖：
+
+```bash
+pip install -e ".[dev]"
+```
+
+登录：
+
+```bash
+pk login
+```
+
+首次登录需要浏览器授权一次。OAuth 凭证由官方 CLI 保存在 `~/.pikpak/`，后续命令自动复用。
+
+查看登录状态：
+
+```bash
+pk status
+```
+
+列出目录：
+
+```bash
+pk ls
+```
+
+```bash
+pk ls <folderID> --json
+```
+
+上传与下载：
+
+```bash
+pk upload ./movie.mp4 -p <folderID> -w
+```
+
+```bash
+pk download <fileID>
+```
+
+基础文件操作：
+
+```bash
+pk mkdir "Movies"
+```
+
+```bash
+pk mv <fileID> <targetFolderID>
+```
+
+```bash
+pk cp <fileID> <targetFolderID>
+```
+
+```bash
+pk rm <fileID>
+```
+
+`pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm` 均支持 `--json`。
+
+## 配置
+
+默认配置可直接使用，不需要额外文件。需要自定义时：
+
+```bash
+cp config/settings.example.yaml config/settings.yaml
+```
+
+也可以用环境变量覆盖，前缀为 `PIKPAK_AUTOMATION_`，例如：
+
+```text
+PIKPAK_AUTOMATION_PIKPAK_CLI_PATH=C:\Users\you\.pikpak\pikpak.exe
+PIKPAK_AUTOMATION_LOG_LEVEL=DEBUG
+```
+
+运行时日志写入 `data/logs/app.log`，`data/` 与 `downloads/` 已加入 `.gitignore`。
+
+## 架构
 
 简化调用链路：
-入口层 (cli/api) → 任务调度层 (tasks) → 业务服务层 (services) → 适配层 (adapters)/ 存储层 (storage) → 核心基础层 (core)
 
-```markdown
-pikpak-automation/
-├── config/                # YAML 配置文件
-├── src/pikpak_automation/ # 项目源码（src 布局）
-│   ├── cli/               # 命令行入口（Typer）
-│   ├── api/               # HTTP API 层（FastAPI）
-│   ├── services/          # 业务服务层
-│   ├── tasks/             # 任务调度层（队列+Worker+定时）
-│   ├── adapters/pikpak/   # PikPak 网盘适配层
-│   ├── storage/           # 数据持久层（SQLAlchemy）
-│   └── core/              # 核心基础组件（配置、日志、异常）
-├── tests/                 # 单元测试
-├── data/                  # 运行时数据（日志、数据库）
-├── pyproject.toml         # 项目元数据与依赖管理
-├── .env.example           # 环境变量模板
-├── README.md              # 本文档
-└── ARCHITECTURE.md        # 完整架构设计文档
+```text
+入口层 (cli/api) -> 业务服务层 (services) -> 适配层 (adapters) / 存储层 (storage) -> 核心层 (core)
 ```
+
+后续加入异步任务后，会增加任务调度层 (tasks)。
+
+```text
+pikpak-automation/
+├── config/                    # YAML 配置模板
+├── src/pikpak_automation/
+│   ├── cli/                   # pk 命令行入口（Typer）
+│   ├── api/                   # HTTP API 层（规划中）
+│   ├── services/              # 登录、文件、传输服务
+│   ├── tasks/                 # 异步任务与调度（规划中）
+│   ├── adapters/pikpak/       # 官方 CLI 适配层
+│   ├── storage/               # 数据持久层（规划中）
+│   └── core/                  # 配置、日志
+├── tests/                     # 单元测试
+├── data/                      # 运行时日志（不提交）
+├── docs/                      # 参考文档
+├── pyproject.toml
+├── .env.example
+├── README.md
+└── ARCHITECTURE.md
+```
+
+## 开发与测试
+
+```bash
+pytest
+```
+
+```bash
+ruff check . && ruff format --check .
+```
+
+```bash
+mypy
+```
+
+## 相关文档
+
+- 官方 CLI 完整用法：[docs/pikpak-cli-reference.md](docs/pikpak-cli-reference.md)
+- 架构设计：[ARCHITECTURE.md](ARCHITECTURE.md)
