@@ -363,7 +363,10 @@ class CommandExecutor:
     @staticmethod
     def _creation_flags() -> int:
         # 避免在 Windows 上弹出控制台窗口
-        return subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        if os.name != "nt":
+            return 0
+        # CREATE_NO_WINDOW 仅存在于 Windows 平台的 subprocess 模块
+        return int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def _to_text(value: str | bytes | None) -> str:
