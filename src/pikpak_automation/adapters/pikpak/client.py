@@ -124,6 +124,10 @@ class PikPakClient:
             timeout=self.timeout,
         )
 
+    def logout(self) -> CommandResult:
+        """清除本地登录凭证。"""
+        return self._run(["auth", "logout"], timeout=self.timeout)
+
     # ---------- 文件浏览 ----------
 
     def list_files(
