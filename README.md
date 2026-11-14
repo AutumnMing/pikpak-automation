@@ -247,11 +247,12 @@ pk cron rm daily-upload
 
 P0 真实异步上传/下载验收已于 2026-11-14 通过：上传/下载 Job 均从 pending 进入 succeeded，下载文件哈希与源文件一致，测试文件和目录已移入回收站。
 
+ARCHITECTURE.md 已于 2026-11-14 同步到当前实现，补充了官方 CLI 适配、任务层、Cron 和 SQLite 设计。
+
 以下按优先级排列：
 
 | 优先级 | 任务 | 目标与验收 |
 |---|---|---|
-| P1 | 同步 ARCHITECTURE.md | 架构文档中的 tasks/storage 不再标为规划中；补充 Job 状态机、Worker 生命周期和 SQLite 说明 |
 | P2 | 细粒度上传/下载进度 | 使用 `CommandStream` 读取官方 CLI 输出，把实时进度写入 Job；失败和取消状态保持可观测 |
 | P2 | 最小 HTTP API | 仅在出现明确调用方时实现 health + jobs 提交/查询/取消；API Key 认证，默认只绑定 `127.0.0.1`，不做 HTTP 文件上传 |
 | P3 | 多账号 profile | 按 `PIKPAK_DIR` 隔离账号；两个账号可独立登录、列目录，互不覆盖凭证 |

@@ -1,115 +1,447 @@
-
----
-
-## 二、第二级：架构主文档
-### 文件路径：`ARCHITECTURE.md`
-```markdown
 # 架构设计文档
 
+> 更新时间：2026-11-14
+> 对应环境：Python 3.13、官方 PikPak CLI v0.6.0
+> 本文描述当前已实现的架构；HTTP API 仍处于规划阶段。
+> 相关文档：[README](README.md)、[项目知识库](docs/project-knowledge-base.md)、[官方 CLI 参考](docs/pikpak-cli-reference.md)
+
 ## 一、设计总则
-本项目遵循「依赖倒置、分层解耦、核心无外部依赖」的设计原则，确保业务逻辑稳定、第三方依赖可替换、扩展成本可控。
 
-核心设计原则：
-1. **单向依赖**：上层依赖下层，下层绝不依赖上层，核心层不依赖任何业务模块
-2. **职责单一**：每一层、每一个模块都有明确的边界与职责，禁止越权
-3. **接口隔离**：第三方系统、数据库等外部依赖通过适配层/存储层封装，对上层屏蔽实现细节
-4. **可测试性**：业务逻辑不依赖外部环境，可通过 Mock 适配层进行单元测试
+本项目遵循单向依赖、分层解耦、第三方可替换、核心逻辑可测试的原则。
 
-## 二、分层架构详解
-项目自顶向下分为五层，调用方向严格自上而下。
+核心设计决策：
+
+1. **封装官方 CLI，而不是直接实现 PikPak HTTP API**
+   - 复用官方 CLI 的登录、上传下载、云下载任务、分享等能力。
+   - 代价是子进程开销、输出格式依赖，以及部分变更命令只返回纯文本。
+2. **依赖方向严格单向**
+   - 入口层依赖服务层，服务层依赖适配层/存储层，核心层不依赖业务模块。
+3. **业务逻辑集中在服务层**
+   - CLI、任务处理器、未来的 API 都只做参数转换和结果展示。
+4. **持久化通过存储层隔离**
+   - 业务代码不直接拼接 SQL，任务与调度统一通过 Repository 访问 SQLite。
+5. **可测试性**
+   - 适配层、服务层、任务层都可以通过 fake client / fake executor 进行单元测试。
+   - 真实账号 E2E 作为人工验收，不作为默认自动化回归。
+
+当前尚未实现的设计项：
+
+- 统一异常层级与事件总线
+- HTTP API 层
+- 存储层抽象接口（目前是具体 Repository 实现）
+- 多账号 profile
+
+## 二、分层架构
+
+| 层 | 目录 | 当前状态 | 核心职责 |
+|---|---|---|---|
+| 入口层 | `cli/`、`api/` | CLI 已实现；API 为空目录 | 参数校验、调用服务、格式化输出 |
+| 业务服务层 | `services/` | 已实现 | 业务规则与多模块编排 |
+| 任务调度层 | `tasks/` | 已实现 | 持久化任务、Worker、重试、Cron |
+| 适配与存储层 | `adapters/`、`storage/` | 已实现 | 官方 CLI 封装、SQLite 持久化 |
+| 核心基础层 | `core/` | 部分实现 | 配置、日志 |
 
 ### 1. 入口层（Entry Layer）
-- **对应目录**：`cli/`、`api/`
-- **核心职责**：
-  - 接收用户输入，完成参数校验与格式转换
-  - 调用下层服务执行业务逻辑
-  - 封装响应结果并返回给用户
-- **边界约束**：
-  - ✅ 允许：参数校验、结果格式化、异常捕获返回
-  - ❌ 禁止：编写业务逻辑、直接操作数据库、直接调用第三方 API
+
+**目录**：`cli/`、`api/`
+
+已实现：
+
+- `cli/main.py`：Typer 应用，包含 `login`、`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm`
+- 子应用：`task`、`share`、`jobs`、`cron`
+- 顶层 `worker`：启动本地 Worker 并加载 Cron 调度
+- 入口命令：`pk` 与 `pikpak-automation`
+
+规划中：
+
+- `api/app.py`、`api/routes/`：FastAPI 路由，复用服务层与任务层
+
+边界：
+
+- 允许：参数校验、调用服务、格式化输出、捕获异常并返回退出码
+- 禁止：编写业务规则、直接拼接 SQL、直接操作官方 CLI 子进程
 
 ### 2. 业务服务层（Service Layer）
-- **对应目录**：`services/`
-- **核心职责**：
-  - 封装核心业务逻辑，是业务规则的唯一载体
-  - 编排多个适配层、存储层能力，完成完整业务流程
-  - 发布领域事件，实现模块间解耦通信
-- **边界约束**：
-  - ✅ 允许：业务规则判断、多模块编排、事件发布
-  - ❌ 禁止：直接处理 HTTP 请求、直接拼接 SQL、直接操作第三方 SDK
+
+**目录**：`services/`
+
+已实现：
+
+- `auth.py`：设备码登录、会话状态机、登出
+- `file_service.py`：文件浏览、目录操作、回收站
+- `transfer_service.py`：上传、下载、直链、播放地址
+- `cloud_task_service.py`：云下载任务
+- `share_service.py`：分享与保存记录
+
+边界：
+
+- 允许：业务规则、多模块编排、调用适配层
+- 禁止：处理 HTTP 请求、直接拼接 SQL、直接创建子进程
+
+说明：
+
+- 服务层不发布领域事件；当前没有事件总线。
+- 服务层返回 Pydantic 模型或字典，不感知 CLI 输出格式。
 
 ### 3. 任务调度层（Task Layer）
-- **对应目录**：`tasks/`
-- **核心职责**：
-  - 提供异步任务队列，将耗时操作与主流程解耦
-  - 管理 Worker 池，实现并发执行与流量削峰
-  - 提供定时调度能力，支持周期任务执行
-- **边界约束**：
-  - ✅ 允许：任务队列管理、Worker 调度、定时触发、任务状态流转
-  - ❌ 禁止：实现具体业务逻辑，业务逻辑必须委托给 Service 层
+
+**目录**：`tasks/`
+
+已实现：
+
+- `models.py`：`JobInfo`、`JobStatus`、`JobContext`、`JobHandler`、`ScheduleInfo`
+- `manager.py`：`TaskManager`、Worker 循环、领取任务、重试、取消、恢复
+- `handlers.py`：`upload`、`download` 内置处理器
+- `scheduler.py`：`JobScheduler`、Cron 校验、APScheduler 集成
+
+边界：
+
+- 允许：任务状态流转、Worker 调度、Cron 触发
+- 禁止：在任务层实现具体上传下载逻辑；处理器必须委托给服务层
+
+说明：
+
+- `pk jobs` 的提交/查询/取消是任务管理操作，直接使用 `JobRepository`。
+- 任务执行通过 handler 调用 `TransferService`，不绕过服务层。
 
 ### 4. 适配与存储层（Adapter & Storage Layer）
-- **对应目录**：`adapters/`、`storage/`
-- **适配层职责**：封装所有第三方系统交互（本项目为 PikPak API），对外提供稳定的内部接口，屏蔽第三方接口差异与变更
-- **存储层职责**：封装数据持久化逻辑，采用 Repository 模式隔离数据库实现，上层不感知具体数据库类型
-- **边界约束**：
-  - ✅ 允许：协议转换、数据模型转换、异常封装、底层技术实现
-  - ❌ 禁止：包含业务规则、跨域业务编排
+
+**目录**：`adapters/`、`storage/`
+
+适配层：
+
+- `adapters/pikpak/executor.py`：`CommandExecutor`、`CommandStream`
+- `adapters/pikpak/client.py`：`PikPakClient`、`PikPakError`
+- `adapters/pikpak/models.py`：文件、任务、分享等 Pydantic 模型
+- 外部边界是**官方 `pikpak` CLI**，不是 PikPak HTTP API
+
+存储层：
+
+- `storage/database.py`：SQLAlchemy 异步引擎、会话工厂、建表
+- `storage/models.py`：`Job`、`Schedule` ORM 模型
+- `storage/repository.py`：`JobRepository`，任务与调度仓储
+
+边界：
+
+- 允许：协议转换、数据模型转换、异常封装、底层技术实现
+- 禁止：包含业务规则、跨域业务编排
+
+说明：
+
+- 存储层目前是具体实现，尚未定义 Repository Protocol。
+- 数据库变更使用 `Base.metadata.create_all`，没有 Alembic 迁移。
 
 ### 5. 核心基础层（Core Layer）
-- **对应目录**：`core/`
-- **核心职责**：提供全局基础能力，被所有上层模块依赖
-  - 配置管理（YAML + 环境变量）
-  - 统一日志组件
-  - 自定义异常体系
-  - 事件总线
-- **边界约束**：
-  - ✅ 允许：通用工具、基础抽象、全局配置
-  - ❌ 禁止：依赖任何业务层代码、包含业务逻辑
+
+**目录**：`core/`
+
+已实现：
+
+- `config.py`：pydantic-settings、YAML、`.env`、环境变量
+- `logging.py`：loguru 控制台与文件日志，接管标准库 logging
+
+未实现：
+
+- `core/exceptions.py`：统一异常体系
+- 事件总线
+
+边界：
+
+- 允许：通用配置、日志、基础工具
+- 禁止：依赖业务层、包含业务逻辑
 
 ## 三、依赖调用规则
+
 ### 合法调用链路
-- 同步业务：`入口层 → 服务层 → 适配层/存储层 → 核心层`
-- 异步任务：`入口层 → 任务调度层 → 服务层 → 适配层/存储层 → 核心层`
+
+```text
+同步 CLI：
+cli/ -> services/ -> adapters/pikpak/PikPakClient
+     -> CommandExecutor -> 官方 pikpak CLI
+
+异步任务提交：
+cli/jobs -> storage/JobRepository -> SQLite
+
+异步任务执行：
+cli/worker -> tasks/TaskManager -> tasks/handlers
+           -> services/TransferService -> PikPakClient -> 官方 CLI
+
+Cron：
+cli/cron -> storage/JobRepository(schedules) -> SQLite
+cli/worker -> tasks/JobScheduler -> TaskManager.submit
+           -> jobs -> Worker -> handlers -> services
+```
 
 ### 禁止行为
-1. 禁止下层反向依赖上层（如 core 层 import services 层代码）
-2. 禁止跨层直接调用（如 API 层直接调用 PikPakClient）
-3. 禁止业务逻辑散落到入口层或适配层
 
-## 四、核心执行流程
-### 文件上传任务全链路
-1. 用户通过 CLI 或 API 提交上传请求，附带本地文件路径与目标目录
-2. 入口层完成参数校验后，调用 `TaskManager` 提交异步任务
-3. `TaskManager` 生成任务 ID，将任务写入队列，立即返回任务 ID 给用户
-4. 空闲 Worker 从队列取出任务，调用 `UploadService` 执行业务逻辑
-5. `UploadService` 通过 `PikPakClient` 调用网盘 API，完成上传流程
-6. 执行完成后，更新数据库中任务状态，发布 `upload.completed` 事件
-7. 事件订阅者（日志、通知等）异步处理后续逻辑
+1. 下层反向依赖上层，例如 `core` 导入 `services`。
+2. 入口层直接操作 `PikPakClient`、`CommandExecutor` 或 SQLAlchemy。
+3. 在适配层或入口层编写业务规则。
+4. 任务处理器绕过服务层直接操作适配层。
+5. 未来的 API 路由绕过服务层直接调用适配层。
 
-## 五、技术选型决策
-| 技术组件 | 选型原因 |
-|----------|----------|
-| Pydantic v2 | 高性能数据校验与序列化，统一配置管理与数据模型定义 |
-| Typer | 类型驱动的现代化 CLI 框架，开发效率高，自动生成帮助信息 |
-| FastAPI | 异步高性能 Web 框架，自动生成 OpenAPI 文档，类型友好 |
-| SQLAlchemy 2.0 | 成熟的异步 ORM，支持多种数据库切换，Repository 模式易落地 |
-| APScheduler | 功能完善的定时任务调度框架，支持 Cron、间隔等多种触发方式 |
-| Loguru | 开箱即用的结构化日志，支持轮转、压缩、多输出目标 |
-| httpx | 现代化异步 HTTP 客户端，支持连接池与重试，适配 PikPak API |
+### 已存在的例外
 
-## 六、扩展开发规范
-### 新增一个业务命令（以上传为例）
-1. **适配层**：在 `adapters/pikpak/commands.py` 新增命令类，在 `executor.py` 注册
-2. **服务层**：在 `services/` 新增对应服务类，封装业务逻辑
-3. **任务层**：在 `TaskManager` 注册对应任务处理器
-4. **入口层**：在 `cli/commands.py` 新增 CLI 命令，在 `api/routes/` 新增 API 路由
+- `pk jobs`、`pk cron` 的管理操作直接使用 `JobRepository`，因为它们属于任务层自身的状态管理，不涉及 PikPak 业务规则。
+- `cli/worker` 直接组装 `TaskManager`、handlers 和 `JobScheduler`，这是入口层对任务层的组合，不包含业务逻辑。
 
-### 新增一种存储实现
-1. 在 `storage/repository.py` 中新增 Repository 实现类
-2. 保持接口签名与原有 Repository 一致，上层代码无需修改
+## 四、核心模块设计
 
-## 七、模块文档索引
-- [PikPak 适配层详细设计](./src/pikpak_automation/adapters/pikpak/README.md)
-- [任务调度模块详细设计](./src/pikpak_automation/tasks/README.md)
-- [数据存储模块详细设计](./src/pikpak_automation/storage/README.md)
+### 4.1 官方 CLI 适配层
+
+`CommandExecutor`：
+
+- 一次性命令使用 `subprocess.run`，流式命令使用 `Popen` + 双线程读取 stdout/stderr。
+- `stdin=DEVNULL`，避免命令等待交互。
+- 输出按 UTF-8 解码，`errors="replace"`。
+- Windows 使用 `CREATE_NO_WINDOW`。
+- 可执行文件解析顺序：显式参数 -> `PIKPAK_CLI_PATH` -> `PATH` -> `~/.pikpak/pikpak.exe`。
+- 超时抛 `CommandTimeoutError`，携带部分输出。
+
+`PikPakClient`：
+
+- `_json()`：追加 `-F json`，用于支持 JSON 输出的命令。
+- `_run()`：用于 `download`、`play`、`auth logout` 等无 JSON 输出的命令。
+- `_mutation()`：用于 `mkdir`、`mv`、`cp`、`rename`、`rm`、`star`、`unstar`、`task rm`、`share rm` 等变更命令。
+  - 这些命令即使加 `-F json` 也可能只输出纯文本。
+  - `_mutation()` 同时兼容 JSON 与纯文本，纯文本时返回 `{"status": "ok", "message": "..."}`。
+- 错误映射为 `PikPakError`；认证类错误映射为 `PikPakAuthenticationError`。
+- 根目录 ID 是空字符串 `""`。
+
+### 4.2 登录与会话
+
+- 登录使用 Device Flow，首次必须人工浏览器授权。
+- 官方 CLI 负责持久化 OAuth 凭证到 `~/.pikpak/`，后续命令自动复用。
+- `AuthService` 只管理待授权会话，不保存 access/refresh token。
+- 会话状态：
+  - `idle`
+  - `pending`
+  - `authorized`
+  - `expired`
+  - `failed`
+  - `reauth_required`
+- 待授权会话保存在进程内存中；进程重启后丢失，但已完成登录凭证不受影响。
+- 凭证失效时标记 `reauth_required`，不会自动重新登录。
+- 无人值守场景使用 `PIKPAK_TOKEN` 或 `pikpak auth token`。
+
+### 4.3 存储层
+
+表：
+
+- `jobs`：本地异步任务
+- `schedules`：Cron 调度配置
+
+`Job` 关键字段：
+
+- `id`、`kind`、`status`
+- `payload`、`result`、`error`、`message`
+- `progress`、`attempts`、`max_attempts`
+- `created_at`、`updated_at`、`started_at`、`finished_at`
+
+Job 状态机：
+
+```text
+pending -> running -> succeeded
+pending -> cancelled
+running -> cancelled
+running -> pending    (失败重试, attempts < max_attempts)
+running -> failed     (失败且 attempts >= max_attempts)
+running -> pending    (Worker 重启, recover_running)
+```
+
+`JobRepository` 关键语义：
+
+- `create`：创建 pending 任务
+- `claim_next`：原子领取最早 pending 任务并置为 running
+- `update_progress`：只更新 running 任务
+- `mark_succeeded`：running -> succeeded；被取消后不会覆盖
+- `mark_failed`：递增 attempts；未超过 max_attempts 时回到 pending
+- `cancel`：pending/running -> cancelled
+- `recover_running`：进程重启后 running -> pending
+
+`Schedule` 关键字段：
+
+- `id`、`kind`、`payload`、`cron`、`enabled`
+- `created_at`、`updated_at`
+
+### 4.4 任务层
+
+`TaskManager`：
+
+- `submit`、`get`、`list_jobs`、`cancel`
+- `run_once`：处理当前所有 pending 任务后返回
+- `run_forever`：启动多个 Worker 并阻塞到 `stop()`
+- Worker 循环：领取任务 -> 执行 handler -> 更新状态
+- 失败重试没有退避延迟，立即重新排队
+- 取消是尽力而为：正在线程中执行的阻塞 CLI 调用无法中断
+- 未知任务类型直接 failed，不重试
+
+内置 handler：
+
+- `upload`：通过 `asyncio.to_thread` 调用 `TransferService.upload`
+- `download`：通过 `asyncio.to_thread` 调用 `TransferService.download`
+- 进度目前只有阶段性的 5% / 100%
+
+`JobScheduler`：
+
+- 基于 APScheduler `AsyncIOScheduler`
+- 使用标准 5 段 Cron 表达式，时区固定 UTC
+- `validate_cron` 在写入前校验表达式
+- 触发时调用 `TaskManager.submit` 生成普通 Job
+- 调度配置保存在 `schedules` 表
+- `pk worker` 启动时加载已启用的调度
+- 新增/删除调度后需要重启 Worker；停机期间错过的触发不补跑
+- `pk worker --once` 不加载 Cron 调度
+
+### 4.5 CLI 结构
+
+- `pk` 与 `pikpak-automation` 指向 `pikpak_automation.cli.main:run`
+- `run()` 先重配置非 TTY 输出为 UTF-8，再初始化日志，最后启动 Typer
+- 子应用：
+  - `task`：云下载任务
+  - `share`：分享管理
+  - `jobs`：本地异步任务
+  - `cron`：Cron 定时任务
+- 错误处理统一走 `_command_errors()`：
+  - 认证错误额外提示 `pk login`
+  - 数据库错误、参数错误以退出码 1 返回
+- `--json` 约定：
+  - 顶层 `status/ls/upload/download/mkdir/mv/cp/rm`
+  - `task/share/cron` 子命令
+  - `jobs` 除 `watch` 外
+
+### 4.6 配置与日志
+
+配置：
+
+- `Settings` 使用 pydantic-settings
+- 优先级：初始化参数 > 环境变量 > `.env` > `config/settings.yaml`
+- 环境变量前缀：`PIKPAK_AUTOMATION_`
+- 默认数据库：`sqlite+aiosqlite:///data/pikpak.db`
+
+日志：
+
+- loguru 控制台 + `data/logs/app.log`
+- 10MB 轮转，保留 7 天
+- 标准库 logging 通过 `InterceptHandler` 转发到 loguru
+
+## 五、核心执行流程
+
+### 5.1 同步文件操作
+
+1. 用户执行 `pk ls`、`pk upload`、`pk download` 等命令。
+2. 入口层校验参数，调用对应服务。
+3. 服务通过 `PikPakClient` 组装官方 CLI 参数。
+4. `CommandExecutor` 启动子进程，读取 JSON 或纯文本输出。
+5. 适配层转换为 Pydantic 模型或字典。
+6. 入口层格式化输出，返回退出码。
+
+### 5.2 异步上传/下载 Job
+
+1. `pk jobs upload` / `pk jobs download` 将任务写入 `jobs` 表，状态为 pending。
+2. `pk worker` 启动 `TaskManager`，创建 Worker 循环。
+3. Worker 调用 `claim_next` 原子领取任务，状态变为 running。
+4. 根据 `kind` 找到 handler，执行上传或下载。
+5. handler 通过 `asyncio.to_thread` 调用同步的 `TransferService`。
+6. 成功后 `mark_succeeded`；失败按 `max_attempts` 重试或标记 failed。
+7. 进程重启时 `recover_running` 把遗留 running 任务重新排队。
+
+### 5.3 Cron 定时任务
+
+1. `pk cron add` 校验 Cron 表达式，将调度写入 `schedules` 表。
+2. `pk worker` 启动时读取所有 enabled 调度。
+3. 为每个调度注册 APScheduler 任务，启动调度器。
+4. 到点触发时调用 `TaskManager.submit`，生成 pending Job。
+5. Worker 按普通异步任务流程执行。
+6. 修改调度后需重启 Worker；停机期间错过的触发不补跑。
+
+### 5.4 登录流程
+
+1. `pk login` 调用 `AuthService.start_login`。
+2. 官方 CLI 返回设备码、验证 URL、用户码。
+3. 入口层展示授权信息，按 interval 轮询。
+4. 用户完成浏览器授权后，官方 CLI 保存 OAuth 凭证。
+5. `AuthService` 标记 authorized；后续命令直接复用凭证。
+
+## 六、技术选型
+
+| 技术组件 | 当前用途 | 说明 |
+|---|---|---|
+| 官方 PikPak CLI | 所有云端能力 | 通过子进程封装；不是直接 HTTP API |
+| Pydantic v2 | 数据模型、配置、任务信息 | 统一校验与序列化 |
+| Typer | CLI | 子命令、帮助、类型转换 |
+| SQLAlchemy 2.x async | 任务与调度持久化 | 异步 ORM |
+| aiosqlite | SQLite 异步驱动 | 默认本地数据库 |
+| APScheduler | Cron 调度 | `AsyncIOScheduler` |
+| loguru | 日志 | 控制台 + 文件轮转 |
+| pydantic-settings | 配置 | YAML + 环境变量 |
+| pytest / ruff / mypy | 质量保障 | 单元测试、lint、类型检查 |
+| FastAPI / uvicorn | 预留 | HTTP API 尚未实现 |
+| httpx | 预留 | 未来直接 API 或外部集成使用，当前未用于 PikPak 调用 |
+
+## 七、扩展开发规范
+
+### 新增业务命令
+
+1. 适配层：在 `PikPakClient` 增加命令封装，区分 JSON、纯文本、流式输出。
+2. 服务层：在 `services/` 增加业务方法。
+3. 入口层：在 `cli/main.py` 增加 Typer 命令或子命令。
+4. 测试：补服务与 CLI 测试。
+5. 文档：更新 README 和项目知识库。
+
+### 新增 Job handler
+
+1. 在 `tasks/handlers.py` 实现 `JobHandler`。
+2. 在 `build_builtin_handlers` 注册。
+3. 校验 payload，明确进度和取消语义。
+4. 补 handler、TaskManager 和 CLI 测试。
+
+### 新增 Cron 调度类型
+
+1. 确认 payload 能被现有 handler 消费。
+2. 在 `pk cron add` 增加参数或 payload 构造逻辑。
+3. 使用 `validate_cron` 校验表达式。
+4. 确认 Worker 启动加载逻辑无需修改。
+
+### 新增存储模型/表
+
+1. 在 `storage/models.py` 定义 ORM 模型。
+2. 在 `JobRepository` 或新 Repository 中增加方法。
+3. `Database.init` 会通过 `create_all` 创建新表。
+4. 注意：没有 Alembic；已有数据库的结构变更需要手动迁移。
+
+### 新增 HTTP API（未来）
+
+1. 在 `api/app.py` 创建 FastAPI 应用。
+2. 在 `api/routes/` 按资源拆分路由。
+3. 通过依赖注入复用 `services/` 和 `tasks/`，禁止在路由中写业务逻辑。
+4. 增加 API Key 认证，默认只绑定 `127.0.0.1`。
+5. 需要多 Worker 时，先补齐调度/登录会话的共享存储方案。
+
+## 八、已知限制与技术债
+
+- HTTP API 未实现，`api/` 为空。
+- 上传/下载进度只有 5% / 100%，没有实时进度。
+- 取消无法中断 `to_thread` 中的阻塞 CLI 调用；结果会被丢弃，通过重启恢复。
+- 登录的 pending 会话只存在内存中；已完成凭证由官方 CLI 持久化。
+- 单账号：官方 CLI 凭证按操作系统用户隔离；多账号需要按 `PIKPAK_DIR` 做 profile。
+- SQLite 未启用 WAL；多进程写入可能短暂锁表。
+- 没有 Alembic 迁移；表结构变更需要手动处理。
+- Cron 配置修改后需要重启 Worker；Cron 固定 UTC；停机期间错过的触发不补跑；没有 enable/disable、立即触发、下次执行时间展示。
+- 失败重试没有退避，可能快速消耗尝试次数。
+- `run_once` 与 `run_forever` 不应同时使用。
+- 统一异常层级、事件总线尚未实现。
+- 存储层尚未抽象 Protocol；当前直接依赖具体 `JobRepository`。
+- FastAPI、uvicorn、httpx 已在依赖中，但尚未被当前代码使用。
+
+## 九、模块文档索引
+
+- [README](README.md)：功能状态、CLI 用法、后续计划
+- [项目知识库](docs/project-knowledge-base.md)：实现细节、坑点、验收流程
+- [官方 CLI 参考](docs/pikpak-cli-reference.md)：官方命令完整用法
+- [适配层](src/pikpak_automation/adapters/pikpak/)
+- [服务层](src/pikpak_automation/services/)
+- [任务层](src/pikpak_automation/tasks/)
+- [存储层](src/pikpak_automation/storage/)
+- [核心层](src/pikpak_automation/core/)
+- [CLI 入口](src/pikpak_automation/cli/main.py)
