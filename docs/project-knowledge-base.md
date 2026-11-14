@@ -35,11 +35,11 @@
 - 分享管理：`pk share create/ls/get/restore/rm/history`
 - 本地异步任务：`pk jobs`、`pk worker`
 - SQLite 持久化、失败重试、取消、进程重启恢复
+- 真实异步上传/下载验收（2026-11-14）
 - 配置、loguru 日志、pytest/ruff/mypy
 
 ### 规划中
 
-- 真实异步上传/下载验收
 - Cron 任务的 CLI 入口
 - 细粒度上传/下载进度
 - 最小 HTTP API（仅在出现明确调用方时）
@@ -47,9 +47,10 @@
 
 ### 当前基线
 
-- 主分支最新提交：`80d41e9`
+- 主分支提交：以 `git log --oneline -1` 为准
 - 测试数量：140
 - 代码质量：ruff、格式检查、mypy 全部通过
+- P0 真实异步上传/下载验收已通过（2026-11-14）
 - 详细路线图见 README 的 [后续计划](../README.md#roadmap)
 
 <a id="code-map"></a>
@@ -377,7 +378,20 @@ mypy
 8. `pk rm <fileIDs...>`，再 `pk rm <folderA> <folderB>` 清理测试目录。
 9. 确认根目录没有 `pk-e2e-*` 残留。
 
-本地已有验收脚本 `data/e2e_verify.py`（`data/` 被忽略，不提交）。它会在失败时尽力把测试目录移入回收站。
+本地已有验收脚本：
+
+- `data/e2e_verify.py`：同步命令 E2E
+- `data/jobs_e2e_verify.py`：P0 异步上传/下载 E2E
+
+两个脚本都位于被忽略的 `data/` 目录，失败时会尽力把测试目录移入回收站。
+
+P0 异步验收结果（2026-11-14）：
+
+- 上传 Job 从 pending 进入 succeeded，返回云端 `file_id`
+- 下载 Job 从 pending 进入 succeeded，返回本地路径
+- 下载文件 SHA-256 与源文件一致
+- 测试文件与目录已移入回收站，根目录无残留
+- 本地 `data/pikpak.db` 中保留了两条 succeeded 测试 Job，可按需清理
 
 真实验收注意：
 
