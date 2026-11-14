@@ -2,8 +2,8 @@
 
 > 更新时间：2026-11-14
 > 对应环境：Python 3.13、官方 PikPak CLI v0.6.0
-> 本文描述当前已实现的架构；HTTP API 仍处于规划阶段。
-> 相关文档：[README](README.md)、[项目知识库](docs/project-knowledge-base.md)、[官方 CLI 参考](docs/pikpak-cli-reference.md)
+> 本文描述当前已实现的架构。
+> 相关文档：[README](README.md)、[项目知识库](docs/project-knowledge-base.md)、[P2 任务计划](docs/p2-task-plan.md)、[官方 CLI 参考](docs/pikpak-cli-reference.md)
 
 ## 一、设计总则
 
@@ -27,7 +27,6 @@
 当前尚未实现的设计项：
 
 - 统一异常层级与事件总线
-- HTTP API 层
 - 存储层抽象接口（目前是具体 Repository 实现）
 - 多账号 profile
 
@@ -35,7 +34,7 @@
 
 | 层 | 目录 | 当前状态 | 核心职责 |
 |---|---|---|---|
-| 入口层 | `cli/`、`api/` | CLI 已实现；API 为空目录 | 参数校验、调用服务、格式化输出 |
+| 入口层 | `cli/`、`api/` | 已实现 | 参数校验、调用服务、格式化输出 |
 | 业务服务层 | `services/` | 已实现 | 业务规则与多模块编排 |
 | 任务调度层 | `tasks/` | 已实现 | 持久化任务、Worker、重试、Cron |
 | 适配与存储层 | `adapters/`、`storage/` | 已实现 | 官方 CLI 封装、SQLite 持久化 |
@@ -51,10 +50,9 @@
 - 子应用：`task`、`share`、`jobs`、`cron`
 - 顶层 `worker`：启动本地 Worker 并加载 Cron 调度
 - 入口命令：`pk` 与 `pikpak-automation`
-
-规划中：
-
-- `api/app.py`、`api/routes/`：FastAPI 路由，复用服务层与任务层
+- `api/app.py`：FastAPI 应用工厂，lifespan 管理数据库
+- `api/routes.py`：`/api/v1/jobs` 提交、查询、取消；`/health`
+- `api/dependencies.py`：`X-API-Key` 校验与仓储依赖
 
 边界：
 
@@ -197,6 +195,7 @@ cli/worker -> tasks/JobScheduler -> TaskManager.submit
 - Windows 使用 `CREATE_NO_WINDOW`。
 - 可执行文件解析顺序：显式参数 -> `PIKPAK_CLI_PATH` -> `PATH` -> `~/.pikpak/pikpak.exe`。
 - 超时抛 `CommandTimeoutError`，携带部分输出。
+- `CommandStream` 按 `\r` 与 `\n` 分行，兼容进度条回车刷新；`read_event(timeout)` 支持轮询取消，`ended` 表示流结束。
 
 `PikPakClient`：
 
@@ -207,6 +206,8 @@ cli/worker -> tasks/JobScheduler -> TaskManager.submit
   - `_mutation()` 同时兼容 JSON 与纯文本，纯文本时返回 `{"status": "ok", "message": "..."}`。
 - 错误映射为 `PikPakError`；认证类错误映射为 `PikPakAuthenticationError`。
 - 根目录 ID 是空字符串 `""`。
+- `upload_stream()` / `download_stream()`：返回 `CommandStream`，用于异步 Job 的实时进度。
+- `progress.py`：解析官方 CLI 进度条（百分比、`Downloading/Uploading` 阶段提示），剥离 ANSI 控制序列。
 
 ### 4.2 登录与会话
 
@@ -273,14 +274,16 @@ running -> pending    (Worker 重启, recover_running)
 - `run_forever`：启动多个 Worker 并阻塞到 `stop()`
 - Worker 循环：领取任务 -> 执行 handler -> 更新状态
 - 失败重试没有退避延迟，立即重新排队
-- 取消是尽力而为：正在线程中执行的阻塞 CLI 调用无法中断
+- 取消是协作式的：后台协程每 0.5 秒检查取消标记，流式读取循环终止子进程
 - 未知任务类型直接 failed，不重试
 
 内置 handler：
 
-- `upload`：通过 `asyncio.to_thread` 调用 `TransferService.upload`
-- `download`：通过 `asyncio.to_thread` 调用 `TransferService.download`
-- 进度目前只有阶段性的 5% / 100%
+- `upload`：通过 `asyncio.to_thread` 调用 `TransferService.upload_with_progress`
+- `download`：通过 `asyncio.to_thread` 调用 `TransferService.download_with_progress`
+- 进度来自官方 CLI 进度条：`adapters/pikpak/progress.py` 解析百分比，经线程安全队列回到事件循环
+- 进度按 ≥1% 或 ≥1 秒节流写库，运行中最多 99%，100% 只在成功后写入
+- 取消后 handler 返回 `{"cancelled": True}`，仓储状态保持 cancelled
 
 `JobScheduler`：
 
@@ -293,7 +296,21 @@ running -> pending    (Worker 重启, recover_running)
 - 新增/删除调度后需要重启 Worker；停机期间错过的触发不补跑
 - `pk worker --once` 不加载 Cron 调度
 
-### 4.5 CLI 结构
+### 4.5 HTTP API
+
+- `pk api` 通过 uvicorn 启动 `create_app(settings)`，默认 `127.0.0.1:8000`
+- 路由前缀 `/api/v1`，只做任务管理：
+  - `POST /jobs`：提交 upload/download，返回 202
+  - `GET /jobs`：按 `status`、`kind`、`limit` 列出
+  - `GET /jobs/{id}`：查询状态与实时进度
+  - `POST /jobs/{id}/cancel`：取消 pending/running；已结束返回 409
+  - `GET /health`：公开
+- 鉴权：`X-API-Key` 与 `Settings.api_key` 用 `secrets.compare_digest` 比较
+- 未配置 `api_key` 时受保护接口返回 503，`pk api` 拒绝启动
+- API 直接使用 `JobRepository` 提交任务，执行仍由 Worker 完成
+- 不做 HTTP 文件上传；不做文件、分享、传输接口
+
+### 4.6 CLI 结构
 
 - `pk` 与 `pikpak-automation` 指向 `pikpak_automation.cli.main:run`
 - `run()` 先重配置非 TTY 输出为 UTF-8，再初始化日志，最后启动 Typer
@@ -302,6 +319,7 @@ running -> pending    (Worker 重启, recover_running)
   - `share`：分享管理
   - `jobs`：本地异步任务
   - `cron`：Cron 定时任务
+- 顶层 `api`：启动最小 HTTP API（需要 `api_key`）
 - 错误处理统一走 `_command_errors()`：
   - 认证错误额外提示 `pk login`
   - 数据库错误、参数错误以退出码 1 返回
@@ -310,7 +328,7 @@ running -> pending    (Worker 重启, recover_running)
   - `task/share/cron` 子命令
   - `jobs` 除 `watch` 外
 
-### 4.6 配置与日志
+### 4.7 配置与日志
 
 配置：
 
@@ -342,9 +360,10 @@ running -> pending    (Worker 重启, recover_running)
 2. `pk worker` 启动 `TaskManager`，创建 Worker 循环。
 3. Worker 调用 `claim_next` 原子领取任务，状态变为 running。
 4. 根据 `kind` 找到 handler，执行上传或下载。
-5. handler 通过 `asyncio.to_thread` 调用同步的 `TransferService`。
-6. 成功后 `mark_succeeded`；失败按 `max_attempts` 重试或标记 failed。
-7. 进程重启时 `recover_running` 把遗留 running 任务重新排队。
+5. handler 通过 `asyncio.to_thread` 调用流式 `TransferService`，消费 `CommandStream`。
+6. 进度解析后节流写入 `jobs.progress`；取消标记触发子进程终止。
+7. 成功后 `mark_succeeded`；失败按 `max_attempts` 重试或标记 failed。
+8. 进程重启时 `recover_running` 把遗留 running 任务重新排队。
 
 ### 5.3 Cron 定时任务
 
@@ -355,7 +374,15 @@ running -> pending    (Worker 重启, recover_running)
 5. Worker 按普通异步任务流程执行。
 6. 修改调度后需重启 Worker；停机期间错过的触发不补跑。
 
-### 5.4 登录流程
+### 5.4 HTTP API 任务提交
+
+1. 客户端带 `X-API-Key` 调用 `/api/v1/jobs`。
+2. 依赖项校验 API Key 与请求体，失败返回 401/422。
+3. 路由通过 `JobRepository.create` 写入 pending Job。
+4. 客户端轮询 `GET /api/v1/jobs/{id}` 查看进度；取消走 `POST /jobs/{id}/cancel`。
+5. Worker 按普通异步任务流程执行，API 不执行任务。
+
+### 5.5 登录流程
 
 1. `pk login` 调用 `AuthService.start_login`。
 2. 官方 CLI 返回设备码、验证 URL、用户码。
@@ -376,8 +403,8 @@ running -> pending    (Worker 重启, recover_running)
 | loguru | 日志 | 控制台 + 文件轮转 |
 | pydantic-settings | 配置 | YAML + 环境变量 |
 | pytest / ruff / mypy | 质量保障 | 单元测试、lint、类型检查 |
-| FastAPI / uvicorn | 预留 | HTTP API 尚未实现 |
-| httpx | 预留 | 未来直接 API 或外部集成使用，当前未用于 PikPak 调用 |
+| FastAPI / uvicorn | 最小 HTTP API | `pk api` 启动，任务提交/查询/取消 |
+| httpx | 预留 | 当前未用于 PikPak 调用；测试经 starlette TestClient 使用 |
 
 ## 七、扩展开发规范
 
@@ -410,19 +437,20 @@ running -> pending    (Worker 重启, recover_running)
 3. `Database.init` 会通过 `create_all` 创建新表。
 4. 注意：没有 Alembic；已有数据库的结构变更需要手动迁移。
 
-### 新增 HTTP API（未来）
+### 扩展 HTTP API
 
-1. 在 `api/app.py` 创建 FastAPI 应用。
-2. 在 `api/routes/` 按资源拆分路由。
-3. 通过依赖注入复用 `services/` 和 `tasks/`，禁止在路由中写业务逻辑。
-4. 增加 API Key 认证，默认只绑定 `127.0.0.1`。
-5. 需要多 Worker 时，先补齐调度/登录会话的共享存储方案。
+1. 路由放在 `api/routes.py`，按资源增加 `APIRouter`；需要拆文件时保持 `/api/v1` 前缀。
+2. 通过 `Depends(get_repository)` 或服务依赖复用底层能力，禁止在路由中写业务逻辑。
+3. 需要鉴权的路由挂在带 `Depends(require_api_key)` 的 router 下；公开接口单独声明。
+4. 请求/响应模型放在 `api/schemas.py`，复用 `tasks/models.py` 的 `JobInfo`。
+5. 不做 HTTP 文件上传；需要多 Worker 时，先补齐调度/登录会话的共享存储方案。
 
 ## 八、已知限制与技术债
 
-- HTTP API 未实现，`api/` 为空。
-- 上传/下载进度只有 5% / 100%，没有实时进度。
-- 取消无法中断 `to_thread` 中的阻塞 CLI 调用；结果会被丢弃，通过重启恢复。
+- 进度解析依赖官方 CLI 文本进度条，CLI 升级改变模板时需要回归 `progress.py`。
+- 取消为协作式，最长约 1 秒延迟；终止后不自动清理 `.part` 残留文件。
+- HTTP API 未提供 TLS、限流和多用户；适合本机或反向代理后的内部调用。
+- API 与 Worker 必须共用同一 SQLite 数据库；多 Worker 共享会话仍未设计。
 - 登录的 pending 会话只存在内存中；已完成凭证由官方 CLI 持久化。
 - 单账号：官方 CLI 凭证按操作系统用户隔离；多账号需要按 `PIKPAK_DIR` 做 profile。
 - SQLite 未启用 WAL；多进程写入可能短暂锁表。
@@ -432,12 +460,13 @@ running -> pending    (Worker 重启, recover_running)
 - `run_once` 与 `run_forever` 不应同时使用。
 - 统一异常层级、事件总线尚未实现。
 - 存储层尚未抽象 Protocol；当前直接依赖具体 `JobRepository`。
-- FastAPI、uvicorn、httpx 已在依赖中，但尚未被当前代码使用。
+- httpx 仅由测试中的 TestClient 间接使用，业务代码未直接调用。
 
 ## 九、模块文档索引
 
 - [README](README.md)：功能状态、CLI 用法、后续计划
 - [项目知识库](docs/project-knowledge-base.md)：实现细节、坑点、验收流程
+- [P2 任务计划](docs/p2-task-plan.md)：细粒度进度与 HTTP API 的实现方案
 - [官方 CLI 参考](docs/pikpak-cli-reference.md)：官方命令完整用法
 - [适配层](src/pikpak_automation/adapters/pikpak/)
 - [服务层](src/pikpak_automation/services/)
@@ -445,3 +474,4 @@ running -> pending    (Worker 重启, recover_running)
 - [存储层](src/pikpak_automation/storage/)
 - [核心层](src/pikpak_automation/core/)
 - [CLI 入口](src/pikpak_automation/cli/main.py)
+- [HTTP API](src/pikpak_automation/api/)

@@ -71,6 +71,7 @@ class CommandStream(Iterator[StreamEvent]):
         self._queue: queue.Queue[tuple[StreamName, str | None]] = queue.Queue()
         self._remaining = 2
         self._stopped = False
+        self._ended = False
         self._threads = [
             threading.Thread(target=self._pump, args=("stdout", process.stdout), daemon=True),
             threading.Thread(target=self._pump, args=("stderr", process.stderr), daemon=True),
@@ -80,10 +81,26 @@ class CommandStream(Iterator[StreamEvent]):
 
     def _pump(self, name: StreamName, pipe: IO[str] | None) -> None:
         """后台线程读取单个管道,避免 stdout/stderr 相互阻塞。"""
+        buffer: list[str] = []
+
+        def flush() -> None:
+            text = "".join(buffer)
+            buffer.clear()
+            if text.strip():
+                self._queue.put((name, text))
+
         try:
             if pipe is not None:
-                for line in pipe:
-                    self._queue.put((name, line.rstrip("\r\n")))
+                # 逐字符读取, 既按换行分行, 也处理进度条使用的回车刷新
+                while True:
+                    char = pipe.read(1)
+                    if not char:
+                        break
+                    if char in ("\r", "\n"):
+                        flush()
+                    else:
+                        buffer.append(char)
+                flush()
         except (OSError, ValueError):
             # 进程被终止或管道被关闭时读取失败,按流结束处理
             pass
@@ -97,23 +114,47 @@ class CommandStream(Iterator[StreamEvent]):
         return self
 
     def __next__(self) -> StreamEvent:
-        if self._stopped:
-            raise StopIteration
         while True:
-            name, text = self._queue.get()
+            event = self.read_event()
+            if event is not None:
+                return event
+            if self.ended:
+                raise StopIteration
+
+    @property
+    def ended(self) -> bool:
+        """stdout 与 stderr 均已结束,或流已被关闭。"""
+        return self._ended or self._stopped
+
+    def read_event(self, timeout: float | None = None) -> StreamEvent | None:
+        """读取下一行输出;超时或流结束时返回 None。
+
+        调用方可通过超时轮询检查取消标记;流是否真正结束用 ended 判断。
+        """
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            if self._stopped:
+                return None
+            remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+            try:
+                name, text = self._queue.get(timeout=remaining)
+            except queue.Empty:
+                return None
             if text is not None:
                 return StreamEvent(stream=name, text=text)
             self._remaining -= 1
-            if self._remaining == 0:
+            if self._remaining <= 0:
                 self._stopped = True
+                self._ended = True
                 self._join()
-                raise StopIteration
+                return None
 
     def wait(self, timeout: float | None = None) -> int:
         """等待命令结束并返回退出码,未消费的输出会被丢弃。"""
         returncode = self.process.wait(timeout=timeout)
         self._join()
         self._discard()
+        self._ended = True
         return returncode
 
     def close(self) -> None:

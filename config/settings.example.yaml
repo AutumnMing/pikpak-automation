@@ -8,4 +8,6 @@ database_url: sqlite+aiosqlite:///data/pikpak.db
 pikpak_timeout: 60
 api_host: 127.0.0.1
 api_port: 8000
+# 启动 'pk api' 前必须设置, 建议使用长随机字符串
+# api_key: change-me
 worker_concurrency: 2

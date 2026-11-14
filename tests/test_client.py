@@ -212,6 +212,23 @@ class TransferTests(ClientTestCase):
         with self.assertRaises(FileNotFoundError):
             self.client.upload("definitely-missing-file.mp4")
 
+    def test_parse_upload_result_skips_progress_lines(self):
+        result = self.client.parse_upload_result(
+            '10% [==>] 1/10 GiB\n55% [=====>]\n{"file_id": "f1", "name": "a.txt"}\n'
+        )
+
+        self.assertEqual(result.file_id, "f1")
+        self.assertEqual(result.name, "a.txt")
+
+    def test_error_from_output_maps_auth_errors(self):
+        error = self.client.error_from_output(
+            "",
+            '{"error": {"code": "UNAUTHENTICATED", "message": "login required"}}',
+            1,
+        )
+
+        self.assertIsInstance(error, PikPakAuthenticationError)
+
     def test_download_resolves_local_paths(self):
         self.executor.cwd = Path("downloads")
         self.executor.responses.extend(

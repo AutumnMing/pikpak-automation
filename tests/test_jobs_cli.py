@@ -30,6 +30,12 @@ class JobsCliTests(unittest.TestCase):
         ):
             return runner.invoke(app, args)
 
+    def test_api_requires_api_key(self):
+        result = self.invoke(["api"])
+
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("未配置 api_key", result.output)
+
     def test_worker_once_without_jobs(self):
         result = self.invoke(["worker", "--once"])
 

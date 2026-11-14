@@ -934,6 +934,41 @@ def worker(
             raise typer.Exit(code=130) from None
 
 
+@app.command()
+def api(
+    host: Annotated[
+        str | None,
+        typer.Option("--host", help="绑定地址, 默认使用配置 api_host"),
+    ] = None,
+    port: Annotated[
+        int | None,
+        typer.Option("--port", help="监听端口, 默认使用配置 api_port"),
+    ] = None,
+) -> None:
+    """启动最小 HTTP API（health + 任务提交/查询/取消）。"""
+    with _command_errors():
+        settings = get_settings()
+        if not settings.api_key:
+            raise ValueError("未配置 api_key: 请设置 PIKPAK_AUTOMATION_API_KEY 后重试")
+
+        import uvicorn
+
+        from ..api import create_app
+
+        bind_host = host or settings.api_host
+        bind_port = port or settings.api_port
+        typer.secho(
+            f"API 已启动: http://{bind_host}:{bind_port}  (Ctrl+C 停止)",
+            fg=typer.colors.GREEN,
+        )
+        uvicorn.run(
+            create_app(settings),
+            host=bind_host,
+            port=bind_port,
+            log_config=None,
+        )
+
+
 @contextlib.contextmanager
 def _command_errors() -> Iterator[None]:
     try:

@@ -218,23 +218,36 @@ class PikPakClient:
         timeout: float | None = None,
     ) -> UploadResult:
         """上传本地文件或目录，timeout 为 None 表示不限制。"""
-        local_path = Path(path).expanduser()
-        if not local_path.exists():
-            raise FileNotFoundError(f"本地路径不存在: {local_path}")
-        if parallel < 1:
-            raise ValueError("parallel 必须大于 0")
-
-        args = ["upload", str(local_path)]
-        if parent_id:
-            args.extend(["-p", parent_id])
-        if name:
-            args.extend(["-n", name])
-        if wait:
-            args.append("-w")
-        args.extend(["--parallel", str(parallel)])
-        if part_size:
-            args.extend(["--part-size", part_size])
+        args = self._upload_args(
+            path,
+            parent_id=parent_id,
+            name=name,
+            wait=wait,
+            parallel=parallel,
+            part_size=part_size,
+        )
         return UploadResult.model_validate(self._json(args, timeout=timeout))
+
+    def upload_stream(
+        self,
+        path: str | os.PathLike[str],
+        *,
+        parent_id: str = "",
+        name: str | None = None,
+        wait: bool = False,
+        parallel: int = 3,
+        part_size: str | None = None,
+    ) -> CommandStream:
+        """流式上传：stdout 输出最终 JSON，stderr 输出进度条。"""
+        args = self._upload_args(
+            path,
+            parent_id=parent_id,
+            name=name,
+            wait=wait,
+            parallel=parallel,
+            part_size=part_size,
+        )
+        return self._executor.execute_stream([*args, "-F", "json"])
 
     def download(
         self,
@@ -246,20 +259,55 @@ class PikPakClient:
     ) -> list[Path]:
         """下载文件到本地，返回保存路径；timeout 为 None 表示不限制。"""
         ids = _as_id_list(file_ids)
-        if output is not None and len(ids) != 1:
-            raise ValueError("指定 output 时只能下载一个文件")
-        if not 1 <= parallel <= 8:
-            raise ValueError("parallel 必须在 1-8 之间")
-
-        args = ["download", *ids, "--parallel", str(parallel)]
-        if output is not None:
-            args.extend(["-o", os.fspath(output)])
+        args = self._download_args(ids, output=output, parallel=parallel)
         self._run(args, timeout=timeout)
 
         if output is not None:
             return [Path(output)]
         base = self._executor.cwd or Path.cwd()
         return [base / self.get_file(file_id).name for file_id in ids]
+
+    def download_stream(
+        self,
+        file_ids: str | Sequence[str],
+        *,
+        output: str | os.PathLike[str] | None = None,
+        parallel: int = 8,
+    ) -> CommandStream:
+        """流式下载：stderr 输出进度条，stdout 为阶段提示。"""
+        ids = _as_id_list(file_ids)
+        args = self._download_args(ids, output=output, parallel=parallel)
+        return self._executor.execute_stream(args)
+
+    def parse_upload_result(self, text: str) -> UploadResult:
+        """解析流式上传输出的最终 JSON。"""
+        payload = _load_json(text)
+        if payload is None:
+            # 进度条可能混在 stdout 中, 从后往前找最后一段合法 JSON
+            for line in reversed(text.splitlines()):
+                payload = _load_json(line)
+                if payload is not None:
+                    break
+        if payload is None:
+            raise PikPakError(
+                f"无法解析上传结果: {_snippet(text)}",
+                code="INVALID_RESPONSE",
+            )
+        error = payload.get("error")
+        if isinstance(error, dict):
+            raise _error_from_payload(error, 0)
+        return UploadResult.model_validate(payload)
+
+    def error_from_output(
+        self,
+        stdout: str,
+        stderr: str,
+        returncode: int,
+    ) -> PikPakError:
+        """根据流式命令的输出构造业务错误。"""
+        return _error_from_result(
+            CommandResult(returncode=returncode, stdout=stdout, stderr=stderr)
+        )
 
     def download_urls(
         self,
@@ -441,6 +489,51 @@ class PikPakClient:
         return ShareHistoryPage.model_validate(self._json(args, timeout=self.timeout))
 
     # ---------- 内部命令封装 ----------
+
+    @staticmethod
+    def _upload_args(
+        path: str | os.PathLike[str],
+        *,
+        parent_id: str,
+        name: str | None,
+        wait: bool,
+        parallel: int,
+        part_size: str | None,
+    ) -> list[str]:
+        local_path = Path(path).expanduser()
+        if not local_path.exists():
+            raise FileNotFoundError(f"本地路径不存在: {local_path}")
+        if parallel < 1:
+            raise ValueError("parallel 必须大于 0")
+
+        args = ["upload", str(local_path)]
+        if parent_id:
+            args.extend(["-p", parent_id])
+        if name:
+            args.extend(["-n", name])
+        if wait:
+            args.append("-w")
+        args.extend(["--parallel", str(parallel)])
+        if part_size:
+            args.extend(["--part-size", part_size])
+        return args
+
+    @staticmethod
+    def _download_args(
+        ids: Sequence[str],
+        *,
+        output: str | os.PathLike[str] | None,
+        parallel: int,
+    ) -> list[str]:
+        if output is not None and len(ids) != 1:
+            raise ValueError("指定 output 时只能下载一个文件")
+        if not 1 <= parallel <= 8:
+            raise ValueError("parallel 必须在 1-8 之间")
+
+        args = ["download", *ids, "--parallel", str(parallel)]
+        if output is not None:
+            args.extend(["-o", os.fspath(output)])
+        return args
 
     def _json(self, args: Sequence[str], *, timeout: float | None) -> dict[str, Any]:
         result = self._executor.execute([*args, "-F", "json"], timeout=timeout)

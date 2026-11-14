@@ -97,6 +97,29 @@ class StreamTests(unittest.TestCase):
         stream = self.executor.execute_stream(["-c", "print('buffered')"])
         self.assertEqual(stream.wait(timeout=10), 0)
 
+    def test_stream_splits_carriage_returns(self):
+        stream = self.executor.execute_stream(
+            [
+                "-c",
+                "import sys; "
+                "sys.stdout.write('10%\\r'); sys.stdout.flush(); "
+                "sys.stdout.write('20%\\r'); sys.stdout.flush(); "
+                "sys.stdout.write('30%\\n'); sys.stdout.flush()",
+            ]
+        )
+        events = list(stream)
+        self.assertEqual(stream.wait(timeout=10), 0)
+        self.assertEqual([event.text for event in events], ["10%", "20%", "30%"])
+
+    def test_read_event_times_out_without_ending_stream(self):
+        stream = self.executor.execute_stream(["-c", "import time; time.sleep(30)"])
+        try:
+            self.assertIsNone(stream.read_event(timeout=0.2))
+            self.assertFalse(stream.ended)
+        finally:
+            stream.close()
+        self.assertTrue(stream.ended)
+
     def test_terminate_stops_running_process(self):
         stream = self.executor.execute_stream(["-c", "import time; time.sleep(30)"])
         try:

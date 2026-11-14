@@ -132,7 +132,14 @@ class TaskManager:
             )
             return
 
+        last_progress = -1.0
+
         async def _progress(value: float, message: str | None = None) -> None:
+            # 进度只前进不后退, 避免并发上报导致回退
+            nonlocal last_progress
+            if value < last_progress:
+                return
+            last_progress = value
             await self._repository.update_progress(job.id, value, message=message)
 
         async def _is_cancelled() -> bool:

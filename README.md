@@ -1,6 +1,6 @@
 # pikpak-automation
 
-PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现。当前已完成官方 PikPak CLI 适配、设备码登录、文件浏览、上传下载、基础文件操作、云下载任务、分享管理，以及基于 SQLite 的本地异步任务；HTTP API 仍在规划中。
+PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现。当前已完成官方 PikPak CLI 适配、设备码登录、文件浏览、上传下载、基础文件操作、云下载任务、分享管理、基于 SQLite 的本地异步任务，以及带 API Key 认证的最小 HTTP API。
 
 ## 功能状态
 
@@ -12,14 +12,16 @@ PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现�
 - 云下载任务管理：`pk task add/ls/get/watch/rm`
 - 分享管理：`pk share create/ls/get/restore/rm/history`
 - 本地异步任务：`pk jobs`、`pk worker`，SQLite 持久化、重试、取消、进度与进程恢复
+- 细粒度上传/下载进度：通过 `CommandStream` 解析官方 CLI 进度条，实时写入 Job；取消时终止子进程
 - 真实异步上传/下载验收（2026-11-14）：Job 全链路 succeeded，下载内容哈希一致
 - Cron 定时任务：`pk cron add/ls/rm`，Worker 启动时加载已启用的调度
+- 最小 HTTP API：`pk api`，health + 任务提交/查询/取消，API Key 认证
 - YAML + 环境变量配置，loguru 日志（控制台 + 文件轮转）
 - pytest / ruff / mypy 质量检查
 
 ### 规划中
 
-HTTP API、多账号、细粒度进度等，详见 [后续计划](#roadmap)。
+多账号、CI 与发布等，详见 [后续计划](#roadmap)。
 
 ## 环境要求
 
@@ -205,7 +207,8 @@ pk jobs watch <jobID>
 - 任务保存在 `data/pikpak.db`（SQLite），进程重启后自动恢复遗留的 running 任务
 - `pk worker --workers N` 设置并发数，`--poll-interval` 设置空闲轮询间隔
 - `--max-attempts` 控制失败重试次数
-- 上传/下载处理器通过线程执行官方 CLI；由于 CLI 不提供结构化进度，当前进度为阶段性的 5% / 100%
+- 上传/下载处理器通过线程执行官方 CLI，并解析其进度条输出，实时写入任务进度
+- 运行中的 `pk jobs cancel` 会终止对应的 CLI 子进程，任务状态保持 `cancelled`
 - Cron 定时任务通过 `pk cron` 管理，配置保存在同一个 SQLite 数据库
 
 ### Cron 定时任务
@@ -236,6 +239,36 @@ pk cron rm daily-upload
 - Worker 停机期间错过的触发不会补跑，只会在下一个匹配时间执行
 - `pk worker --once` 只处理当前任务，不加载 Cron 调度
 
+### 最小 HTTP API
+
+先设置 API Key（必填），再启动：
+
+```bash
+export PIKPAK_AUTOMATION_API_KEY=change-me
+```
+
+```bash
+pk api
+```
+
+默认绑定 `127.0.0.1:8000`，可用 `--host` / `--port` 覆盖。所有 `/api/v1/*` 请求需要 `X-API-Key` 头：
+
+```bash
+curl -H "X-API-Key: change-me" http://127.0.0.1:8000/api/v1/jobs
+```
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/health` | 健康检查，不需要 API Key |
+| POST | `/api/v1/jobs` | 提交任务，`{"kind": "upload", "payload": {"path": "./a.txt"}}` |
+| GET | `/api/v1/jobs` | 列出任务，支持 `status`、`kind`、`limit` |
+| GET | `/api/v1/jobs/{id}` | 查询任务状态与进度 |
+| POST | `/api/v1/jobs/{id}/cancel` | 取消任务；已结束返回 409 |
+
+- API 只负责提交与查询，任务仍由 `pk worker` 执行
+- 未配置 `api_key` 时受保护接口返回 503，`pk api` 拒绝启动
+- 不做 HTTP 文件上传；上传路径是 Worker 所在机器的本地路径
+
 `pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm` 均支持 `--json`；`task`、`share`、`cron` 子命令也支持 `--json`，`jobs` 子命令除 `watch` 外同样支持。
 
 <a id="roadmap"></a>
@@ -243,18 +276,18 @@ pk cron rm daily-upload
 
 > 本节面向后续开发会话。开始新功能前，请先阅读 [项目知识库](docs/project-knowledge-base.md)。
 
-当前测试 151 个通过；主分支提交以 `git log --oneline -1` 为准。
+当前测试 176 个通过；主分支提交以 `git log --oneline -1` 为准。
 
 P0 真实异步上传/下载验收已于 2026-11-14 通过：上传/下载 Job 均从 pending 进入 succeeded，下载文件哈希与源文件一致，测试文件和目录已移入回收站。
 
-ARCHITECTURE.md 已于 2026-11-14 同步到当前实现，补充了官方 CLI 适配、任务层、Cron 和 SQLite 设计。
+P2 两项任务已于 2026-11-14 实现，计划与验收步骤见 [P2 任务计划](docs/p2-task-plan.md)。真实云端进度验收待人工执行。
+
+ARCHITECTURE.md 已于 2026-11-14 同步到当前实现，补充了官方 CLI 适配、任务层、Cron、SQLite 与最小 HTTP API 设计。
 
 以下按优先级排列：
 
 | 优先级 | 任务 | 目标与验收 |
 |---|---|---|
-| P2 | 细粒度上传/下载进度 | 使用 `CommandStream` 读取官方 CLI 输出，把实时进度写入 Job；失败和取消状态保持可观测 |
-| P2 | 最小 HTTP API | 仅在出现明确调用方时实现 health + jobs 提交/查询/取消；API Key 认证，默认只绑定 `127.0.0.1`，不做 HTTP 文件上传 |
 | P3 | 多账号 profile | 按 `PIKPAK_DIR` 隔离账号；两个账号可独立登录、列目录，互不覆盖凭证 |
 | P3 | CI 与发布 | GitHub Actions 运行 pytest/ruff/mypy；构建 wheel；`pip install .` 后 `pk --help` 可用 |
 
@@ -285,7 +318,10 @@ cp config/settings.example.yaml config/settings.yaml
 ```text
 PIKPAK_AUTOMATION_PIKPAK_CLI_PATH=C:\Users\you\.pikpak\pikpak.exe
 PIKPAK_AUTOMATION_LOG_LEVEL=DEBUG
+PIKPAK_AUTOMATION_API_KEY=change-me
 ```
+
+`api_key` 只在运行 `pk api` 时需要，缺失时 API 受保护接口返回 503。
 
 运行时日志写入 `data/logs/app.log`，`data/` 与 `downloads/` 已加入 `.gitignore`。
 
@@ -297,14 +333,14 @@ PIKPAK_AUTOMATION_LOG_LEVEL=DEBUG
 入口层 (cli/api) -> 业务服务层 (services) -> 适配层 (adapters) / 存储层 (storage) -> 核心层 (core)
 ```
 
-任务调度层 (tasks) 已接入 CLI 和 Worker；API 层仍待实现。
+任务调度层 (tasks) 同时服务 CLI、API 与 Worker。
 
 ```text
 pikpak-automation/
 ├── config/                    # YAML 配置模板
 ├── src/pikpak_automation/
 │   ├── cli/                   # pk 命令行入口（Typer）
-│   ├── api/                   # HTTP API 层（规划中）
+│   ├── api/                   # 最小 HTTP API（FastAPI）
 │   ├── services/              # 登录、文件、传输、任务与分享服务
 │   ├── tasks/                 # 异步任务、Worker 与 Cron 调度
 │   ├── adapters/pikpak/       # 官方 CLI 适配层
