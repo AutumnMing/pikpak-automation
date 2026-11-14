@@ -107,6 +107,54 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([job.id for job in cancelled], [download.id])
         self.assertEqual(len(await self.repository.list_jobs(limit=1)), 1)
 
+    async def test_schedule_crud(self):
+        schedule = await self.repository.create_schedule(
+            "daily",
+            "upload",
+            "0 3 * * *",
+            {"path": "a.txt"},
+        )
+
+        self.assertEqual(schedule.id, "daily")
+        self.assertTrue(schedule.enabled)
+        loaded = await self.repository.get_schedule("daily")
+        assert loaded is not None
+        self.assertEqual(loaded.kind, "upload")
+        self.assertEqual(loaded.payload, {"path": "a.txt"})
+        self.assertEqual(
+            [item.id for item in await self.repository.list_schedules()],
+            ["daily"],
+        )
+        self.assertEqual(
+            [item.id for item in await self.repository.list_schedules(enabled=True)],
+            ["daily"],
+        )
+        self.assertTrue(await self.repository.delete_schedule("daily"))
+        self.assertIsNone(await self.repository.get_schedule("daily"))
+        self.assertFalse(await self.repository.delete_schedule("daily"))
+
+    async def test_duplicate_schedule_rejected(self):
+        await self.repository.create_schedule("daily", "upload", "0 3 * * *", {})
+
+        with self.assertRaises(ValueError):
+            await self.repository.create_schedule("daily", "upload", "0 4 * * *", {})
+
+    async def test_schedule_enabled_filter(self):
+        await self.repository.create_schedule("enabled", "upload", "0 3 * * *", {})
+        await self.repository.create_schedule(
+            "disabled",
+            "download",
+            "0 4 * * *",
+            {},
+            enabled=False,
+        )
+
+        enabled = await self.repository.list_schedules(enabled=True)
+        disabled = await self.repository.list_schedules(enabled=False)
+
+        self.assertEqual([item.id for item in enabled], ["enabled"])
+        self.assertEqual([item.id for item in disabled], ["disabled"])
+
 
 if __name__ == "__main__":
     unittest.main()

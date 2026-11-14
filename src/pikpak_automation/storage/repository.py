@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from .models import Job, utcnow
+from .models import Job, Schedule, utcnow
 
 
 class JobRepository:
@@ -193,3 +193,54 @@ class JobRepository:
             )
             await session.commit()
             return int(getattr(result, "rowcount", 0) or 0)
+
+    async def create_schedule(
+        self,
+        schedule_id: str,
+        kind: str,
+        cron: str,
+        payload: dict[str, Any],
+        *,
+        enabled: bool = True,
+    ) -> Schedule:
+        """创建 Cron 调度配置."""
+        async with self._session_factory() as session:
+            existing = await session.get(Schedule, schedule_id)
+            if existing is not None:
+                raise ValueError(f"Cron 任务已存在: {schedule_id}")
+            schedule = Schedule(
+                id=schedule_id,
+                kind=kind,
+                cron=cron,
+                payload=payload,
+                enabled=enabled,
+            )
+            session.add(schedule)
+            await session.commit()
+            await session.refresh(schedule)
+            return schedule
+
+    async def get_schedule(self, schedule_id: str) -> Schedule | None:
+        """按名称查询 Cron 调度."""
+        async with self._session_factory() as session:
+            return await session.get(Schedule, schedule_id)
+
+    async def list_schedules(self, *, enabled: bool | None = None) -> list[Schedule]:
+        """列出 Cron 调度."""
+        stmt = select(Schedule)
+        if enabled is not None:
+            stmt = stmt.where(Schedule.enabled == enabled)
+        stmt = stmt.order_by(Schedule.created_at)
+        async with self._session_factory() as session:
+            result = await session.scalars(stmt)
+            return list(result)
+
+    async def delete_schedule(self, schedule_id: str) -> bool:
+        """删除 Cron 调度."""
+        async with self._session_factory() as session:
+            schedule = await session.get(Schedule, schedule_id)
+            if schedule is None:
+                return False
+            await session.delete(schedule)
+            await session.commit()
+            return True

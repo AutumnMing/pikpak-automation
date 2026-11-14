@@ -13,13 +13,13 @@ PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现�
 - 分享管理：`pk share create/ls/get/restore/rm/history`
 - 本地异步任务：`pk jobs`、`pk worker`，SQLite 持久化、重试、取消、进度与进程恢复
 - 真实异步上传/下载验收（2026-11-14）：Job 全链路 succeeded，下载内容哈希一致
-- Cron 调度基础：`JobScheduler`（尚未暴露 CLI 入口）
+- Cron 定时任务：`pk cron add/ls/rm`，Worker 启动时加载已启用的调度
 - YAML + 环境变量配置，loguru 日志（控制台 + 文件轮转）
 - pytest / ruff / mypy 质量检查
 
 ### 规划中
 
-HTTP API、多账号、Cron CLI、细粒度进度等，详见 [后续计划](#roadmap)。
+HTTP API、多账号、细粒度进度等，详见 [后续计划](#roadmap)。
 
 ## 环境要求
 
@@ -206,16 +206,44 @@ pk jobs watch <jobID>
 - `pk worker --workers N` 设置并发数，`--poll-interval` 设置空闲轮询间隔
 - `--max-attempts` 控制失败重试次数
 - 上传/下载处理器通过线程执行官方 CLI；由于 CLI 不提供结构化进度，当前进度为阶段性的 5% / 100%
-- `JobScheduler` 已提供 Cron 调度基础，尚未暴露 CLI 命令
+- Cron 定时任务通过 `pk cron` 管理，配置保存在同一个 SQLite 数据库
 
-`pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm` 均支持 `--json`；`task`、`share` 子命令也支持 `--json`，`jobs` 子命令除 `watch` 外同样支持。
+### Cron 定时任务
+
+添加调度（Cron 表达式使用 UTC）：
+
+```bash
+pk cron add daily-upload --cron "0 3 * * *" --kind upload --path ./movie.mp4 -p <folderID>
+```
+
+```bash
+pk cron add nightly-download --cron "30 1 * * *" --kind download --file-id <fileID> -o ./downloads/movie.mp4
+```
+
+列出与删除：
+
+```bash
+pk cron ls
+```
+
+```bash
+pk cron rm daily-upload
+```
+
+- 调度配置保存在 `data/pikpak.db` 的 `schedules` 表
+- `pk worker` 启动时加载所有已启用的调度；新增或删除后需重启 Worker
+- 触发后生成普通待处理 Job，由 Worker 按现有重试和取消机制执行
+- Worker 停机期间错过的触发不会补跑，只会在下一个匹配时间执行
+- `pk worker --once` 只处理当前任务，不加载 Cron 调度
+
+`pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm` 均支持 `--json`；`task`、`share`、`cron` 子命令也支持 `--json`，`jobs` 子命令除 `watch` 外同样支持。
 
 <a id="roadmap"></a>
 ## 后续计划
 
 > 本节面向后续开发会话。开始新功能前，请先阅读 [项目知识库](docs/project-knowledge-base.md)。
 
-当前测试 140 个通过；主分支提交以 `git log --oneline -1` 为准。
+当前测试 151 个通过；主分支提交以 `git log --oneline -1` 为准。
 
 P0 真实异步上传/下载验收已于 2026-11-14 通过：上传/下载 Job 均从 pending 进入 succeeded，下载文件哈希与源文件一致，测试文件和目录已移入回收站。
 
@@ -223,7 +251,6 @@ P0 真实异步上传/下载验收已于 2026-11-14 通过：上传/下载 Job �
 
 | 优先级 | 任务 | 目标与验收 |
 |---|---|---|
-| P1 | Cron 任务 CLI 入口 | 为 `JobScheduler` 增加 `pk cron add/ls/rm`；明确调度配置持久化方式（SQLite 表或 YAML）；触发后必须生成 Job |
 | P1 | 同步 ARCHITECTURE.md | 架构文档中的 tasks/storage 不再标为规划中；补充 Job 状态机、Worker 生命周期和 SQLite 说明 |
 | P2 | 细粒度上传/下载进度 | 使用 `CommandStream` 读取官方 CLI 输出，把实时进度写入 Job；失败和取消状态保持可观测 |
 | P2 | 最小 HTTP API | 仅在出现明确调用方时实现 health + jobs 提交/查询/取消；API Key 认证，默认只绑定 `127.0.0.1`，不做 HTTP 文件上传 |

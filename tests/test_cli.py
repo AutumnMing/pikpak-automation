@@ -169,6 +169,7 @@ class CliTests(unittest.TestCase):
             "task",
             "share",
             "jobs",
+            "cron",
         ):
             self.assertIn(command, result.output)
 

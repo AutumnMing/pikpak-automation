@@ -48,6 +48,20 @@ class JobInfo(BaseModel):
     finished_at: datetime | None = None
 
 
+class ScheduleInfo(BaseModel):
+    """对外展示的 Cron 调度信息."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    kind: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    cron: str
+    enabled: bool = True
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
 ProgressCallback = Callable[[float, str | None], Awaitable[None]]
 CancelCheck = Callable[[], Awaitable[bool]]
 

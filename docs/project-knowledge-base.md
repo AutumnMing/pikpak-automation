@@ -35,12 +35,12 @@
 - 分享管理：`pk share create/ls/get/restore/rm/history`
 - 本地异步任务：`pk jobs`、`pk worker`
 - SQLite 持久化、失败重试、取消、进程重启恢复
+- Cron 定时任务：`pk cron add/ls/rm`，Worker 启动时加载已启用调度
 - 真实异步上传/下载验收（2026-11-14）
 - 配置、loguru 日志、pytest/ruff/mypy
 
 ### 规划中
 
-- Cron 任务的 CLI 入口
 - 细粒度上传/下载进度
 - 最小 HTTP API（仅在出现明确调用方时）
 - 多账号 profile
@@ -48,7 +48,7 @@
 ### 当前基线
 
 - 主分支提交：以 `git log --oneline -1` 为准
-- 测试数量：140
+- 测试数量：151
 - 代码质量：ruff、格式检查、mypy 全部通过
 - P0 真实异步上传/下载验收已通过（2026-11-14）
 - 详细路线图见 README 的 [后续计划](../README.md#roadmap)
@@ -69,12 +69,12 @@
 | `src/pikpak_automation/services/cloud_task_service.py` | 云下载任务 |
 | `src/pikpak_automation/services/share_service.py` | 分享与保存记录 |
 | `src/pikpak_automation/storage/database.py` | SQLAlchemy 异步引擎、会话工厂、建表 |
-| `src/pikpak_automation/storage/models.py` | `Job` ORM 模型 |
-| `src/pikpak_automation/storage/repository.py` | `JobRepository`，任务领取/状态流转 |
-| `src/pikpak_automation/tasks/models.py` | `JobInfo`、`JobStatus`、`JobContext`、`JobHandler` |
+| `src/pikpak_automation/storage/models.py` | `Job`、`Schedule` ORM 模型 |
+| `src/pikpak_automation/storage/repository.py` | `JobRepository`，任务与 Cron 调度仓储 |
+| `src/pikpak_automation/tasks/models.py` | `JobInfo`、`JobStatus`、`JobContext`、`JobHandler`、`ScheduleInfo` |
 | `src/pikpak_automation/tasks/manager.py` | `TaskManager`、Worker 循环、重试、取消 |
 | `src/pikpak_automation/tasks/handlers.py` | upload/download 内置处理器 |
-| `src/pikpak_automation/tasks/scheduler.py` | 基于 APScheduler 的 Cron 调度基础 |
+| `src/pikpak_automation/tasks/scheduler.py` | `JobScheduler`、Cron 校验、APScheduler 集成 |
 | `src/pikpak_automation/cli/main.py` | `pk` Typer 入口与所有子命令 |
 | `tests/` | 单元测试与 CLI 测试 |
 | `docs/pikpak-cli-reference.md` | 官方 CLI 完整用法 |
@@ -201,9 +201,13 @@ CLI jobs/worker
 `JobScheduler`：
 
 - 基于 APScheduler `AsyncIOScheduler`
-- `add_cron_job` 使用标准 5 段 Cron 表达式
-- 触发时调用 `TaskManager.submit` 生成 Job
-- 目前没有持久化调度配置，也没有 CLI 入口
+- `add_cron_job` 使用标准 5 段 Cron 表达式，时区固定 UTC
+- `validate_cron` 在写入前校验表达式
+- 触发时调用 `TaskManager.submit` 生成普通 Job
+- 调度配置持久化在 SQLite `schedules` 表
+- `pk cron add/ls/rm` 管理配置；`pk worker` 启动时加载已启用的调度
+- 新增或删除调度后需要重启 Worker 才会生效
+- `pk worker --once` 不加载 Cron 调度
 
 ### 4.6 CLI 结构
 
@@ -213,9 +217,10 @@ CLI jobs/worker
   - `task`：云下载任务
   - `share`：分享管理
   - `jobs`：本地异步任务
-- 顶层 `worker`：启动本地 Worker。
+  - `cron`：Cron 定时任务
+- 顶层 `worker`：启动本地 Worker，并加载已启用的 Cron 调度。
 - 错误统一走 `_command_errors()`：鉴权错误额外提示 `pk login`；数据库错误和参数错误以退出码 1 返回。
-- `--json` 约定：`status/ls/upload/download/mkdir/mv/cp/rm` 支持；`task/share` 子命令支持；`jobs` 除 `watch` 外支持。
+- `--json` 约定：`status/ls/upload/download/mkdir/mv/cp/rm` 支持；`task/share/cron` 子命令支持；`jobs` 除 `watch` 外支持。
 
 ### 4.7 配置与日志
 
@@ -244,7 +249,8 @@ CLI jobs/worker
 | `pk task` | `add/ls/get/watch/rm` | 云下载任务 |
 | `pk share` | `create/ls/get/restore/rm/history` | 分享管理 |
 | `pk jobs` | `upload/download/ls/get/cancel/watch` | 本地异步任务 |
-| `pk worker` | - | 启动 Worker，支持 `--workers/--once/--poll-interval` |
+| `pk cron` | `add/ls/rm` | Cron 定时任务 |
+| `pk worker` | - | 启动 Worker 和 Cron 调度，支持 `--workers/--once/--poll-interval` |
 
 <a id="job-state"></a>
 ## 6. Job 状态机
@@ -296,7 +302,7 @@ PIKPAK_AUTOMATION_DATABASE_URL=sqlite+aiosqlite:///data/pikpak.db
 <a id="testing"></a>
 ## 8. 测试与质量
 
-当前测试：140 个，全部通过。
+当前测试：151 个，全部通过。
 
 运行方式：
 
@@ -409,7 +415,9 @@ P0 异步验收结果（2026-11-14）：
 - 单账号：官方 CLI 凭证按操作系统用户隔离；多账号需要按 `PIKPAK_DIR` 做 profile。
 - SQLite 未启用 WAL；多进程写入可能短暂锁表。
 - 没有 Alembic 迁移；表结构变更需要手动迁移或重建数据库。
-- `JobScheduler` 没有调度持久化和 CLI 入口。
+- Cron 配置修改后需要重启 `pk worker` 才会生效；没有 enable/disable、立即触发和下次执行时间展示。
+- Cron 表达式固定使用 UTC，暂不支持按调度指定时区。
+- Worker 停机期间错过的 Cron 触发不会补跑，只会在下一个匹配时间执行。
 - 失败重试没有退避，可能快速消耗尝试次数。
 - HTTP API 未实现；`api/`、`api/routes/` 为空。
 - 测试主要使用 fake，真实 E2E 不是自动化回归测试的一部分。
