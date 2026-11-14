@@ -1,6 +1,6 @@
 # pikpak-automation
 
-PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现。当前已完成官方 PikPak CLI 适配、设备码登录、文件浏览、上传下载和基础文件操作；异步任务调度与 HTTP API 仍在规划中。
+PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现。当前已完成官方 PikPak CLI 适配、设备码登录、文件浏览、上传下载、基础文件操作、云下载任务、分享管理，以及基于 SQLite 的本地异步任务；HTTP API 仍在规划中。
 
 ## 功能状态
 
@@ -11,14 +11,16 @@ PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现�
 - 文件浏览、上传、下载、创建目录、移动、复制、删除
 - 云下载任务管理：`pk task add/ls/get/watch/rm`
 - 分享管理：`pk share create/ls/get/restore/rm/history`
+- 本地异步任务：`pk jobs`、`pk worker`，SQLite 持久化、重试、取消、进度与进程恢复
+- Cron 调度基础：`JobScheduler`（尚未暴露 CLI 入口）
 - YAML + 环境变量配置，loguru 日志（控制台 + 文件轮转）
 - pytest / ruff / mypy 质量检查
 
 ### 规划中
 
-- 异步任务队列、Worker 池、Cron 调度
 - FastAPI HTTP API
 - 多账号 profile、登录会话持久化
+- Cron 任务的 CLI/API 管理入口
 
 ## 环境要求
 
@@ -159,7 +161,55 @@ pk share history
 
 `share restore -f <id1,id2>` 可以只保存分享中的指定文件；`share history` 查看自己的保存记录。
 
-`pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm` 均支持 `--json`；`task` 与 `share` 子命令也支持 `--json`。
+### 本地异步任务与 Worker
+
+提交异步任务：
+
+```bash
+pk jobs upload ./movie.mp4 -p <folderID>
+```
+
+```bash
+pk jobs download <fileID> -o ./movie.mp4
+```
+
+启动 Worker 持续消费 pending 任务：
+
+```bash
+pk worker
+```
+
+只处理当前任务后退出：
+
+```bash
+pk worker --once
+```
+
+查看与管理任务：
+
+```bash
+pk jobs ls
+```
+
+```bash
+pk jobs get <jobID>
+```
+
+```bash
+pk jobs cancel <jobID>
+```
+
+```bash
+pk jobs watch <jobID>
+```
+
+- 任务保存在 `data/pikpak.db`（SQLite），进程重启后自动恢复遗留的 running 任务
+- `pk worker --workers N` 设置并发数，`--poll-interval` 设置空闲轮询间隔
+- `--max-attempts` 控制失败重试次数
+- 上传/下载处理器通过线程执行官方 CLI；由于 CLI 不提供结构化进度，当前进度为阶段性的 5% / 100%
+- `JobScheduler` 已提供 Cron 调度基础，尚未暴露 CLI 命令
+
+`pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm` 均支持 `--json`；`task`、`share` 子命令也支持 `--json`，`jobs` 子命令除 `watch` 外同样支持。
 
 ## 配置
 
@@ -194,10 +244,10 @@ pikpak-automation/
 ├── src/pikpak_automation/
 │   ├── cli/                   # pk 命令行入口（Typer）
 │   ├── api/                   # HTTP API 层（规划中）
-│   ├── services/              # 登录、文件、传输服务
-│   ├── tasks/                 # 异步任务与调度（规划中）
+│   ├── services/              # 登录、文件、传输、任务与分享服务
+│   ├── tasks/                 # 异步任务、Worker 与 Cron 调度
 │   ├── adapters/pikpak/       # 官方 CLI 适配层
-│   ├── storage/               # 数据持久层（规划中）
+│   ├── storage/               # SQLite 异步持久化
 │   └── core/                  # 配置、日志
 ├── tests/                     # 单元测试
 ├── data/                      # 运行时日志（不提交）

@@ -1,0 +1,81 @@
+"""异步任务模型与执行上下文."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class JobKind(StrEnum):
+    """内置任务类型."""
+
+    UPLOAD = "upload"
+    DOWNLOAD = "download"
+
+
+class JobStatus(StrEnum):
+    """任务状态."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class JobInfo(BaseModel):
+    """对外展示的任务信息."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    kind: str
+    status: JobStatus
+    payload: dict[str, Any] = Field(default_factory=dict)
+    result: dict[str, Any] | None = None
+    error: str | None = None
+    message: str | None = None
+    progress: float = 0.0
+    attempts: int = 0
+    max_attempts: int = 3
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+ProgressCallback = Callable[[float, str | None], Awaitable[None]]
+CancelCheck = Callable[[], Awaitable[bool]]
+
+
+class JobContext:
+    """传递给任务处理器的最小上下文."""
+
+    def __init__(
+        self,
+        job_id: str,
+        progress: ProgressCallback,
+        is_cancelled: CancelCheck,
+    ) -> None:
+        self.job_id = job_id
+        self._progress = progress
+        self._is_cancelled = is_cancelled
+
+    async def report_progress(
+        self,
+        progress: float,
+        message: str | None = None,
+    ) -> None:
+        """上报进度, 范围 0-1."""
+        await self._progress(max(0.0, min(1.0, progress)), message)
+
+    async def cancelled(self) -> bool:
+        """检查任务是否已被取消."""
+        return await self._is_cancelled()
+
+
+JobHandler = Callable[[dict[str, Any], JobContext], Awaitable[dict[str, Any]]]

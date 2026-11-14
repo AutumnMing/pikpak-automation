@@ -1,0 +1,195 @@
+"""任务仓储, 封装 Job 的增删改查."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from .models import Job, utcnow
+
+
+class JobRepository:
+    """基于 SQLAlchemy AsyncSession 的任务仓储."""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    async def create(
+        self,
+        kind: str,
+        payload: dict[str, Any],
+        *,
+        max_attempts: int = 3,
+    ) -> Job:
+        """创建 pending 任务."""
+        job = Job(
+            id=str(uuid.uuid4()),
+            kind=kind,
+            status="pending",
+            payload=payload,
+            max_attempts=max(1, max_attempts),
+        )
+        async with self._session_factory() as session:
+            session.add(job)
+            await session.commit()
+            await session.refresh(job)
+            return job
+
+    async def get(self, job_id: str) -> Job | None:
+        """按 ID 查询任务."""
+        async with self._session_factory() as session:
+            return await session.get(Job, job_id)
+
+    async def list_jobs(
+        self,
+        *,
+        status: str | None = None,
+        kind: str | None = None,
+        limit: int = 50,
+    ) -> list[Job]:
+        """列出任务, 默认按创建时间倒序."""
+        stmt = select(Job)
+        if status:
+            stmt = stmt.where(Job.status == status)
+        if kind:
+            stmt = stmt.where(Job.kind == kind)
+        stmt = stmt.order_by(Job.created_at.desc()).limit(max(1, limit))
+        async with self._session_factory() as session:
+            result = await session.scalars(stmt)
+            return list(result)
+
+    async def claim_next(self) -> Job | None:
+        """原子领取最早的一个 pending 任务并置为 running."""
+        now = utcnow()
+        next_id = (
+            select(Job.id)
+            .where(Job.status == "pending")
+            .order_by(Job.created_at)
+            .limit(1)
+            .scalar_subquery()
+        )
+        stmt = (
+            update(Job)
+            .where(Job.id == next_id)
+            .values(
+                status="running",
+                started_at=now,
+                updated_at=now,
+                message="执行中",
+                error=None,
+            )
+            .returning(Job)
+        )
+        async with self._session_factory() as session:
+            result = await session.execute(stmt)
+            job = result.scalar_one_or_none()
+            await session.commit()
+            return job
+
+    async def update_progress(
+        self,
+        job_id: str,
+        progress: float,
+        *,
+        message: str | None = None,
+    ) -> None:
+        """更新运行中任务的进度."""
+        async with self._session_factory() as session:
+            await session.execute(
+                update(Job)
+                .where(Job.id == job_id, Job.status == "running")
+                .values(
+                    progress=max(0.0, min(1.0, progress)),
+                    message=message,
+                    updated_at=utcnow(),
+                )
+            )
+            await session.commit()
+
+    async def mark_succeeded(
+        self,
+        job_id: str,
+        result: dict[str, Any] | None,
+    ) -> None:
+        """标记任务成功."""
+        async with self._session_factory() as session:
+            await session.execute(
+                update(Job)
+                .where(Job.id == job_id, Job.status == "running")
+                .values(
+                    status="succeeded",
+                    result=result,
+                    progress=1.0,
+                    message="已完成",
+                    error=None,
+                    finished_at=utcnow(),
+                    updated_at=utcnow(),
+                )
+            )
+            await session.commit()
+
+    async def mark_failed(
+        self,
+        job_id: str,
+        error: str,
+        *,
+        retryable: bool = True,
+    ) -> bool:
+        """标记失败; 返回是否已重新排队等待重试."""
+        async with self._session_factory() as session:
+            job = await session.get(Job, job_id)
+            if job is None or job.status == "cancelled":
+                return False
+            job.attempts += 1
+            job.error = error
+            job.updated_at = utcnow()
+            if retryable and job.attempts < job.max_attempts:
+                job.status = "pending"
+                job.progress = 0.0
+                job.message = "等待重试"
+                job.started_at = None
+                await session.commit()
+                return True
+            job.status = "failed"
+            job.message = "失败"
+            job.finished_at = utcnow()
+            await session.commit()
+            return False
+
+    async def cancel(self, job_id: str) -> bool:
+        """取消 pending 或 running 任务; 已结束任务返回 False."""
+        async with self._session_factory() as session:
+            job = await session.get(Job, job_id)
+            if job is None or job.status in {"succeeded", "failed", "cancelled"}:
+                return False
+            job.status = "cancelled"
+            job.message = "已取消"
+            job.finished_at = utcnow()
+            job.updated_at = utcnow()
+            await session.commit()
+            return True
+
+    async def is_cancelled(self, job_id: str) -> bool:
+        """检查任务是否已被取消."""
+        async with self._session_factory() as session:
+            status = await session.scalar(select(Job.status).where(Job.id == job_id))
+            return status == "cancelled"
+
+    async def recover_running(self) -> int:
+        """把进程重启后遗留的 running 任务重新排队."""
+        async with self._session_factory() as session:
+            result = await session.execute(
+                update(Job)
+                .where(Job.status == "running")
+                .values(
+                    status="pending",
+                    started_at=None,
+                    message="进程重启, 已重新排队",
+                    updated_at=utcnow(),
+                )
+            )
+            await session.commit()
+            return int(getattr(result, "rowcount", 0) or 0)
