@@ -1,5 +1,7 @@
 # pikpak-automation
 
+[![CI](https://github.com/AutumnMing/pikpak-automation/actions/workflows/ci.yml/badge.svg)](https://github.com/AutumnMing/pikpak-automation/actions/workflows/ci.yml)
+
 PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现。当前已完成官方 PikPak CLI 适配、设备码登录、文件浏览、上传下载、基础文件操作、云下载任务、分享管理、基于 SQLite 的本地异步任务，以及带 API Key 认证的最小 HTTP API。
 
 ## 功能状态
@@ -18,10 +20,11 @@ PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现�
 - 最小 HTTP API：`pk api`，health + 任务提交/查询/取消，API Key 认证
 - YAML + 环境变量配置，loguru 日志（控制台 + 文件轮转）
 - pytest / ruff / mypy 质量检查
+- GitHub Actions CI：push 与 PR 自动运行 pytest、ruff、mypy，并构建 wheel/sdist 后在干净环境验证 `pk` 与 `pikpak-automation` 入口
 
 ### 规划中
 
-多账号、CI 与发布等，详见 [后续计划](#roadmap)。
+多账号等，详见 [后续计划](#roadmap)。
 
 ## 环境要求
 
@@ -284,12 +287,13 @@ P2 两项任务已于 2026-11-14 实现，计划与验收步骤见 [P2 任务计
 
 ARCHITECTURE.md 已于 2026-11-14 同步到当前实现，补充了官方 CLI 适配、任务层、Cron、SQLite 与最小 HTTP API 设计。
 
+P3 CI 与发布已于 2026-11-15 完成：[.github/workflows/ci.yml](.github/workflows/ci.yml) 在 push 与 PR 上运行 pytest/ruff/mypy，并构建 wheel/sdist、在干净虚拟环境安装 wheel 后验证 `pk --help` 与 `pikpak-automation --help`。
+
 以下按优先级排列：
 
 | 优先级 | 任务 | 目标与验收 |
 |---|---|---|
 | P3 | 多账号 profile | 按 `PIKPAK_DIR` 隔离账号；两个账号可独立登录、列目录，互不覆盖凭证 |
-| P3 | CI 与发布 | GitHub Actions 运行 pytest/ruff/mypy；构建 wheel；`pip install .` 后 `pk --help` 可用 |
 
 ### 暂不做
 
@@ -367,6 +371,18 @@ ruff check . && ruff format --check .
 
 ```bash
 mypy
+```
+
+GitHub Actions 在 Python 3.13 上运行上述同一组命令（[.github/workflows/ci.yml](.github/workflows/ci.yml)），额外执行打包校验：构建 wheel 与 sdist，在干净虚拟环境安装 wheel，并验证 `pk --help` 与 `pikpak-automation --help` 均可用。
+
+本地复现打包校验：
+
+```bash
+python -m pip install build && python -m build --outdir dist
+```
+
+```bash
+python -m venv /tmp/pkg-check && /tmp/pkg-check/bin/pip install dist/*.whl && /tmp/pkg-check/bin/pk --help && /tmp/pkg-check/bin/pikpak-automation --help
 ```
 
 ## 相关文档
