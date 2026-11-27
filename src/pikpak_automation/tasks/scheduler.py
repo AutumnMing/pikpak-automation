@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from apscheduler.job import Job as SchedulerJob
@@ -17,6 +18,18 @@ logger = logging.getLogger(__name__)
 def validate_cron(expression: str) -> None:
     """校验标准 5 段 Cron 表达式, 无效时抛 ValueError."""
     CronTrigger.from_crontab(expression, timezone="UTC")
+
+
+def next_cron_fire_time(
+    expression: str,
+    *,
+    after: datetime | None = None,
+) -> datetime | None:
+    """计算标准 5 段 Cron 表达式的下次 UTC 触发时间."""
+    trigger = CronTrigger.from_crontab(expression, timezone="UTC")
+    base = after or datetime.now(UTC)
+    fire_time: datetime | None = trigger.get_next_fire_time(None, base)
+    return fire_time
 
 
 class JobScheduler:

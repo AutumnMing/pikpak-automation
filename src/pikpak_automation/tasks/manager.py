@@ -25,11 +25,15 @@ class TaskManager:
         *,
         worker_count: int = 2,
         poll_interval: float = 1.0,
+        retry_base_delay: float = 2.0,
+        retry_max_delay: float = 60.0,
     ) -> None:
         self._repository = repository
         self._handlers = dict(handlers)
         self._worker_count = max(1, worker_count)
         self._poll_interval = max(0.1, poll_interval)
+        self._retry_base_delay = max(0.0, retry_base_delay)
+        self._retry_max_delay = max(0.0, retry_max_delay)
         self._stop_event = asyncio.Event()
         self._workers: list[asyncio.Task[None]] = []
 
@@ -77,7 +81,7 @@ class TaskManager:
             job = await self._repository.claim_next()
             if job is None:
                 return processed
-            await self._execute(job)
+            await self._execute(job, apply_backoff=False)
             processed += 1
 
     async def run_forever(self) -> None:
@@ -122,7 +126,15 @@ class TaskManager:
                 timeout=self._poll_interval,
             )
 
-    async def _execute(self, job: Job) -> None:
+    def _compute_retry_delay(self, attempts: int) -> float:
+        if self._retry_base_delay <= 0:
+            return 0.0
+        delay = float(self._retry_base_delay * (2 ** max(0, attempts)))
+        if self._retry_max_delay > 0:
+            return min(self._retry_max_delay, delay)
+        return delay
+
+    async def _execute(self, job: Job, *, apply_backoff: bool = True) -> None:
         handler = self._handlers.get(job.kind)
         if handler is None:
             await self._repository.mark_failed(
@@ -156,5 +168,11 @@ class TaskManager:
             raise
         except Exception as exc:
             logger.exception("任务执行失败: %s", job.id)
-            retry = await self._repository.mark_failed(job.id, str(exc), retryable=True)
+            delay = self._compute_retry_delay(job.attempts) if apply_backoff else 0.0
+            retry = await self._repository.mark_failed(
+                job.id,
+                str(exc),
+                retryable=True,
+                retry_delay=delay,
+            )
             logger.info("任务 %s %s", job.id, "将重试" if retry else "已失败")

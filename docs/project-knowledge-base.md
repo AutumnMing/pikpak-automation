@@ -466,10 +466,10 @@ P2 真机验收结果（2026-11-27）：
 - 单账号：官方 CLI 凭证按操作系统用户隔离；多账号需要按 `PIKPAK_DIR` 做 profile。
 - 文件 SQLite 已启用 WAL 模式与 5 秒 `busy_timeout`，`Database.init()` 使用 `BEGIN IMMEDIATE` 避免多进程并发建表竞争。
 - 没有 Alembic 迁移；表结构变更需要手动迁移或重建数据库。
-- Cron 配置修改后需要重启 `pk worker` 才会生效；没有 enable/disable、立即触发和下次执行时间展示。
+- Cron 配置修改后需要重启 `pk worker` 才会生效；已支持 `enable`/`disable` 与下次执行时间展示。
 - Cron 表达式固定使用 UTC，暂不支持按调度指定时区。
 - Worker 停机期间错过的 Cron 触发不会补跑，只会在下一个匹配时间执行。
-- 失败重试没有退避，可能快速消耗尝试次数。
+- 失败重试已支持指数退避（默认基数 2s、上限 60s，`run_once` 保持立即重试）。
 - 测试主要使用 fake，真实 E2E 不是自动化回归测试的一部分。
 - `run_once` 与 `run_forever` 不应同时使用。
 

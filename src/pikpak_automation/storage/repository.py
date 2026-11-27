@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .models import Job, Schedule, utcnow
@@ -62,11 +63,14 @@ class JobRepository:
             return list(result)
 
     async def claim_next(self) -> Job | None:
-        """原子领取最早的一个 pending 任务并置为 running."""
+        """原子领取最早的一个已到期的 pending 任务并置为 running."""
         now = utcnow()
         next_id = (
             select(Job.id)
-            .where(Job.status == "pending")
+            .where(
+                Job.status == "pending",
+                or_(Job.next_run_at.is_(None), Job.next_run_at <= now),
+            )
             .order_by(Job.created_at)
             .limit(1)
             .scalar_subquery()
@@ -78,6 +82,7 @@ class JobRepository:
                 status="running",
                 started_at=now,
                 updated_at=now,
+                next_run_at=None,
                 message="执行中",
                 error=None,
             )
@@ -137,25 +142,30 @@ class JobRepository:
         error: str,
         *,
         retryable: bool = True,
+        retry_delay: float = 0.0,
     ) -> bool:
         """标记失败; 返回是否已重新排队等待重试."""
         async with self._session_factory() as session:
             job = await session.get(Job, job_id)
             if job is None or job.status == "cancelled":
                 return False
+            now = utcnow()
             job.attempts += 1
             job.error = error
-            job.updated_at = utcnow()
+            job.updated_at = now
             if retryable and job.attempts < job.max_attempts:
+                delay = max(0.0, retry_delay)
                 job.status = "pending"
                 job.progress = 0.0
-                job.message = "等待重试"
+                job.next_run_at = now + timedelta(seconds=delay) if delay > 0 else None
+                job.message = f"等待重试 ({delay:.0f}s 后)" if delay > 0 else "等待重试"
                 job.started_at = None
                 await session.commit()
                 return True
             job.status = "failed"
+            job.next_run_at = None
             job.message = "失败"
-            job.finished_at = utcnow()
+            job.finished_at = now
             await session.commit()
             return False
 
@@ -187,6 +197,7 @@ class JobRepository:
                 .values(
                     status="pending",
                     started_at=None,
+                    next_run_at=None,
                     message="进程重启, 已重新排队",
                     updated_at=utcnow(),
                 )
@@ -234,6 +245,18 @@ class JobRepository:
         async with self._session_factory() as session:
             result = await session.scalars(stmt)
             return list(result)
+
+    async def set_schedule_enabled(self, schedule_id: str, enabled: bool) -> Schedule | None:
+        """启用或禁用指定 Cron 调度."""
+        async with self._session_factory() as session:
+            schedule = await session.get(Schedule, schedule_id)
+            if schedule is None:
+                return None
+            schedule.enabled = enabled
+            schedule.updated_at = utcnow()
+            await session.commit()
+            await session.refresh(schedule)
+            return schedule
 
     async def delete_schedule(self, schedule_id: str) -> bool:
         """删除 Cron 调度."""

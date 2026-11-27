@@ -42,6 +42,7 @@ class JobInfo(BaseModel):
     progress: float = 0.0
     attempts: int = 0
     max_attempts: int = 3
+    next_run_at: datetime | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     started_at: datetime | None = None

@@ -84,10 +84,20 @@ class Database:
             await autocommit_conn.exec_driver_sql("BEGIN IMMEDIATE")
             try:
                 await autocommit_conn.run_sync(Base.metadata.create_all)
+                await self._ensure_sqlite_columns(autocommit_conn)
                 await autocommit_conn.exec_driver_sql("COMMIT")
             except Exception:
                 await autocommit_conn.exec_driver_sql("ROLLBACK")
                 raise
+
+    @staticmethod
+    async def _ensure_sqlite_columns(autocommit_conn: Any) -> None:
+        rows = (await autocommit_conn.exec_driver_sql("PRAGMA table_info(jobs)")).fetchall()
+        columns = {row[1] for row in rows}
+        if "next_run_at" not in columns:
+            await autocommit_conn.exec_driver_sql(
+                "ALTER TABLE jobs ADD COLUMN next_run_at DATETIME"
+            )
 
     @staticmethod
     async def _enable_wal(autocommit_conn: Any) -> None:

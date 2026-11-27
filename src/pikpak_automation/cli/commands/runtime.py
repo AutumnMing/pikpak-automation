@@ -8,7 +8,6 @@ from typing import Annotated
 import typer
 
 from ...core.config import Settings
-from ...storage import Database, JobRepository
 from ...tasks import JobScheduler, TaskManager, build_builtin_handlers
 from .. import common
 
@@ -82,10 +81,7 @@ async def _run_worker(
     once: bool,
     poll_interval: float,
 ) -> int | None:
-    database = Database(settings.database_url)
-    await database.init()
-    try:
-        repository = JobRepository(database.session_factory)
+    async with common.job_repository(settings) as repository:
         manager = TaskManager(
             repository,
             build_builtin_handlers(settings),
@@ -118,5 +114,3 @@ async def _run_worker(
             if scheduler is not None:
                 scheduler.shutdown(wait=False)
         return None
-    finally:
-        await database.dispose()

@@ -166,10 +166,12 @@ class CliTests(unittest.TestCase):
             "cp",
             "rm",
             "worker",
+            "api",
             "task",
             "share",
             "jobs",
             "cron",
+            "profile",
         ):
             self.assertIn(command, result.output)
 

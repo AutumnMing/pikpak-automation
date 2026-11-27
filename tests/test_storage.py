@@ -160,6 +160,22 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item.id for item in enabled], ["enabled"])
         self.assertEqual([item.id for item in disabled], ["disabled"])
 
+    async def test_retry_delay_defers_claim_and_set_schedule_enabled(self):
+        job = await self.repository.create("upload", {}, max_attempts=3)
+        await self.repository.claim_next()
+
+        self.assertTrue(await self.repository.mark_failed(job.id, "temp", retry_delay=60.0))
+        self.assertIsNone(await self.repository.claim_next())
+        deferred = await self.repository.get(job.id)
+        assert deferred is not None
+        self.assertIsNotNone(deferred.next_run_at)
+
+        await self.repository.create_schedule("s1", "upload", "0 3 * * *", {})
+        updated = await self.repository.set_schedule_enabled("s1", False)
+        assert updated is not None
+        self.assertFalse(updated.enabled)
+        self.assertIsNone(await self.repository.set_schedule_enabled("missing", True))
+
 
 class FileSqliteConcurrencyTests(unittest.IsolatedAsyncioTestCase):
     async def test_file_sqlite_enables_wal_and_busy_timeout(self):
@@ -192,6 +208,36 @@ class FileSqliteConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNotNone(await repo.get(job.id))
             finally:
                 await asyncio.gather(*(db.dispose() for db in databases))
+
+    async def test_init_adds_next_run_at_to_legacy_jobs_table(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "legacy.db"
+            conn = sqlite3.connect(db_path)
+            conn.execute(
+                "CREATE TABLE jobs ("
+                "id VARCHAR(36) PRIMARY KEY, kind VARCHAR(50) NOT NULL, "
+                "status VARCHAR(20) NOT NULL, payload JSON NOT NULL, "
+                "result JSON, error TEXT, message TEXT, progress FLOAT NOT NULL, "
+                "attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL, "
+                "created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, "
+                "started_at DATETIME, finished_at DATETIME)"
+            )
+            conn.commit()
+            conn.close()
+
+            database = Database(f"sqlite+aiosqlite:///{db_path.as_posix()}")
+            try:
+                await database.init()
+                async with database.session() as session:
+                    cols = [
+                        row[1]
+                        for row in (await session.execute(text("PRAGMA table_info(jobs)"))).all()
+                    ]
+                self.assertIn("next_run_at", cols)
+            finally:
+                await database.dispose()
 
 
 if __name__ == "__main__":

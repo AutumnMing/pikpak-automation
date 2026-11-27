@@ -10,7 +10,7 @@ from typing import Annotated, Any
 import typer
 
 from ...core.config import Settings
-from ...tasks import JobKind, ScheduleInfo, validate_cron
+from ...tasks import JobKind, ScheduleInfo, next_cron_fire_time, validate_cron
 from .. import common
 
 cron_app = typer.Typer(
@@ -85,22 +85,54 @@ def cron_ls(
     with common.command_errors():
         infos = asyncio.run(_list_schedules(common.get_settings()))
         if json_output:
-            typer.echo(
-                json.dumps(
-                    [info.model_dump(mode="json") for info in infos],
-                    ensure_ascii=False,
-                    indent=2,
-                )
-            )
+            items: list[dict[str, Any]] = []
+            for info in infos:
+                data = info.model_dump(mode="json")
+                next_fire = next_cron_fire_time(info.cron) if info.enabled else None
+                data["next_run_at"] = next_fire.isoformat() if next_fire is not None else None
+                items.append(data)
+            typer.echo(json.dumps(items, ensure_ascii=False, indent=2))
             return
         if not infos:
             typer.echo("没有 Cron 任务")
         for info in infos:
             state = "enabled" if info.enabled else "disabled"
+            next_fire = next_cron_fire_time(info.cron) if info.enabled else None
+            next_label = next_fire.strftime("%Y-%m-%d %H:%MZ") if next_fire is not None else "-"
             typer.echo(
-                f"{state:<8} {info.id:<20} {info.cron:<15} {info.kind:<10} "
-                f"{json.dumps(info.payload, ensure_ascii=False)}"
+                f"{state:<8} {info.id:<20} {info.cron:<15} {next_label:<18} "
+                f"{info.kind:<10} {json.dumps(info.payload, ensure_ascii=False)}"
             )
+
+
+@cron_app.command("enable")
+def cron_enable(
+    name: Annotated[str, typer.Argument(help="调度名称")],
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """启用 Cron 任务。"""
+    with common.command_errors():
+        info = asyncio.run(_set_schedule_enabled(common.get_settings(), name, True))
+        if json_output:
+            typer.echo(info.model_dump_json(indent=2))
+            return
+        typer.secho(f"已启用 Cron 任务：{info.id}", fg=typer.colors.GREEN)
+        typer.echo("重启 'pk worker' 后生效")
+
+
+@cron_app.command("disable")
+def cron_disable(
+    name: Annotated[str, typer.Argument(help="调度名称")],
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """禁用 Cron 任务。"""
+    with common.command_errors():
+        info = asyncio.run(_set_schedule_enabled(common.get_settings(), name, False))
+        if json_output:
+            typer.echo(info.model_dump_json(indent=2))
+            return
+        typer.secho(f"已禁用 Cron 任务：{info.id}", fg=typer.colors.YELLOW)
+        typer.echo("重启 'pk worker' 后生效")
 
 
 @cron_app.command("rm")
@@ -149,6 +181,18 @@ async def _list_schedules(settings: Settings) -> list[ScheduleInfo]:
     async with common.job_repository(settings) as repository:
         schedules = await repository.list_schedules()
         return [ScheduleInfo.model_validate(schedule) for schedule in schedules]
+
+
+async def _set_schedule_enabled(
+    settings: Settings,
+    schedule_id: str,
+    enabled: bool,
+) -> ScheduleInfo:
+    async with common.job_repository(settings) as repository:
+        schedule = await repository.set_schedule_enabled(schedule_id, enabled)
+        if schedule is None:
+            raise ValueError(f"Cron 任务不存在: {schedule_id}")
+        return ScheduleInfo.model_validate(schedule)
 
 
 async def _delete_schedules(

@@ -455,8 +455,8 @@ running -> pending    (Worker 重启, recover_running)
 - 单账号：官方 CLI 凭证按操作系统用户隔离；多账号需要按 `PIKPAK_DIR` 做 profile。
 - 文件 SQLite 已启用 WAL 模式与 5 秒 `busy_timeout`，并在建表时使用 `BEGIN IMMEDIATE` 避免多进程竞争；仍不建议极高并发多进程写同一库。
 - 没有 Alembic 迁移；表结构变更需要手动处理。
-- Cron 配置修改后需要重启 Worker；Cron 固定 UTC；停机期间错过的触发不补跑；没有 enable/disable、立即触发、下次执行时间展示。
-- 失败重试没有退避，可能快速消耗尝试次数。
+- Cron 配置修改后需要重启 Worker；Cron 固定 UTC；停机期间错过的触发不补跑；已支持 `enable`/`disable` 与下次执行时间展示。
+- 失败重试已支持指数退避（默认基数 2s、上限 60s，通过 `next_run_at` 调度；`run_once` 保持立即重试）。
 - `run_once` 与 `run_forever` 不应同时使用。
 - 统一异常层级、事件总线尚未实现。
 - 存储层尚未抽象 Protocol；当前直接依赖具体 `JobRepository`。

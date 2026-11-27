@@ -140,6 +140,41 @@ class TaskManagerTests(unittest.IsolatedAsyncioTestCase):
         assert result is not None
         self.assertEqual(result.status, JobStatus.SUCCEEDED)
 
+    async def test_exponential_backoff_defers_retry_in_worker(self):
+        async def failing_handler(payload: dict[str, Any], context: Any) -> dict[str, Any]:
+            raise RuntimeError("transient")
+
+        manager = TaskManager(
+            self.repository,
+            {"test": failing_handler},
+            worker_count=1,
+            poll_interval=0.01,
+            retry_base_delay=30.0,
+            retry_max_delay=120.0,
+        )
+        self.assertEqual(manager._compute_retry_delay(0), 30.0)
+        self.assertEqual(manager._compute_retry_delay(1), 60.0)
+        self.assertEqual(manager._compute_retry_delay(2), 120.0)
+        self.assertEqual(manager._compute_retry_delay(5), 120.0)
+
+        info = await manager.submit("test", {}, max_attempts=2)
+        worker_task = asyncio.create_task(manager.run_forever())
+        try:
+            for _ in range(100):
+                current = await manager.get(info.id)
+                if current is not None and current.attempts >= 1:
+                    break
+                await asyncio.sleep(0.02)
+        finally:
+            await manager.stop()
+            await asyncio.wait_for(worker_task, timeout=2)
+
+        current = await manager.get(info.id)
+        assert current is not None
+        self.assertEqual(current.status, JobStatus.PENDING)
+        self.assertEqual(current.attempts, 1)
+        self.assertIsNotNone(current.next_run_at)
+
 
 if __name__ == "__main__":
     unittest.main()

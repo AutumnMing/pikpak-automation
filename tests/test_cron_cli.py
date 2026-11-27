@@ -162,6 +162,42 @@ class CronCliTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 1, _output(result))
         self.assertIn("未找到", _output(result))
 
+    def test_enable_disable_and_next_run_at(self):
+        add_res = self.invoke(
+            [
+                "cron",
+                "add",
+                "nightly",
+                "--cron",
+                "30 1 * * *",
+                "--kind",
+                "download",
+                "--file-id",
+                "f1",
+                "--json",
+            ]
+        )
+        self.assertEqual(add_res.exit_code, 0, _output(add_res))
+
+        ls_res = self.invoke(["cron", "ls", "--json"])
+        self.assertEqual(ls_res.exit_code, 0, _output(ls_res))
+        listed = json.loads(ls_res.output)
+        self.assertIsNotNone(listed[0]["next_run_at"])
+
+        dis_res = self.invoke(["cron", "disable", "nightly", "--json"])
+        self.assertEqual(dis_res.exit_code, 0, _output(dis_res))
+        self.assertFalse(json.loads(dis_res.output)["enabled"])
+
+        ls_disabled = json.loads(self.invoke(["cron", "ls", "--json"]).output)
+        self.assertIsNone(ls_disabled[0]["next_run_at"])
+
+        en_res = self.invoke(["cron", "enable", "nightly", "--json"])
+        self.assertEqual(en_res.exit_code, 0, _output(en_res))
+        self.assertTrue(json.loads(en_res.output)["enabled"])
+
+        missing_res = self.invoke(["cron", "enable", "missing"])
+        self.assertEqual(missing_res.exit_code, 1, _output(missing_res))
+
 
 if __name__ == "__main__":
     unittest.main()
