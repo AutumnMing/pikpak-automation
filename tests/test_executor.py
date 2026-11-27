@@ -135,6 +135,37 @@ class StreamTests(unittest.TestCase):
         process.wait(timeout=10)
         self.executor.terminate(process)
 
+    def test_stream_pty_reports_tty_and_splits_progress(self):
+        stream = self.executor.execute_stream(
+            [
+                "-c",
+                "import sys; "
+                "print('tty=' + str(sys.stderr.isatty()), flush=True); "
+                "sys.stderr.write('10%\\r20%\\n'); sys.stderr.flush()",
+            ],
+            pty=True,
+        )
+        events = list(stream)
+        self.assertEqual(stream.wait(timeout=10), 0)
+        joined = "\n".join(event.text for event in events)
+        self.assertIn("tty=True", joined)
+        self.assertIn("10%", joined)
+        self.assertIn("20%", joined)
+
+    def test_stream_pty_close_terminates_process(self):
+        stream = self.executor.execute_stream(
+            ["-c", "import time; print('ready', flush=True); time.sleep(30)"],
+            pty=True,
+        )
+        try:
+            event = stream.read_event(timeout=5)
+            self.assertIsNotNone(event)
+        finally:
+            started = time.monotonic()
+            stream.close()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertTrue(stream.ended)
+
 
 class VersionTests(unittest.TestCase):
     def setUp(self):

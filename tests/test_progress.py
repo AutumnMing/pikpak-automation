@@ -2,6 +2,8 @@
 
 import unittest
 
+from pikpak_automation.adapters.pikpak.client import PikPakClient
+from pikpak_automation.adapters.pikpak.executor import CommandExecutor
 from pikpak_automation.adapters.pikpak.progress import parse_progress_line
 
 
@@ -35,6 +37,29 @@ class ProgressParseTests(unittest.TestCase):
 
     def test_ignore_out_of_range_percent(self):
         self.assertIsNone(parse_progress_line("101% [====]"))
+
+    def test_parse_real_conpty_progress_line_with_osc(self):
+        line = (
+            "\x1b]0;pikpak.exe\x07"
+            "movie.mp4 1.58 MiB / 469.44 MiB [>_______] 0.34% 161.96 KiB/s ETA 49m18s"
+        )
+        update = parse_progress_line(line)
+        assert update is not None
+        self.assertAlmostEqual(update.progress, 0.0034)
+
+    def test_parse_upload_result_with_pty_multiline_json(self):
+        client = PikPakClient(CommandExecutor())
+        raw = (
+            "\x1b[?25lUploading a.bin 50.00%\n"
+            "{\n"
+            '  "file_id": "f123",\n'
+            '  "name": "a.bin"\n'
+            "}\n"
+            "\x1b[?25h"
+        )
+        result = client.parse_upload_result(raw)
+        self.assertEqual(result.file_id, "f123")
+        self.assertEqual(result.name, "a.bin")
 
 
 if __name__ == "__main__":

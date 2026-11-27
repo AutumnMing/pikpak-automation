@@ -110,5 +110,5 @@ curl -H "X-API-Key: dev-secret" http://127.0.0.1:8000/api/v1/jobs
 
 ### 真机发现的限制
 
-- **官方 CLI 非 TTY 管道静默进度条**：实测 `pikpak.exe v0.6.0` 在 `subprocess.Popen(..., stderr=PIPE)` 下不会输出进度条刷新行（下载 431 MB 期间流事件为 0 条），因此真机任务进度表现为 `0.0 -> 1.0`；如需中间百分比，后续需将 `CommandExecutor.execute_stream` 升级为伪终端（ConPTY / `pty`）。
+- **官方 CLI 非 TTY 管道静默进度条（已于 2026-11-27 解决）**：已将 `CommandExecutor.execute_stream(..., pty=True)` 升级为伪终端（Windows 使用 `pywinpty` ConPTY，Unix 使用 `pty`），并在 `PikPakClient.upload_stream` / `download_stream` 启用；实测 `TransferService.download_with_progress` 已可采集连续中间百分比（如 `[0.0, 0.0001, 0.0007, 0.0017]`）并支持 `cancel_event` 中断。
 - **全新空库并发建表竞争**：多个进程在空 SQLite 文件上同时首次调用 `Database.init()`（`create_all`）时可能触发 `table jobs already exists`，需先由单进程初始化或后续补齐幂等/并发建表保护。

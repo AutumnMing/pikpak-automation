@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import logging
 import os
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -63,11 +65,37 @@ class StreamEvent:
     text: str
 
 
+class _LineSplitter:
+    """按 \\r 与 \\n 分行并推送到队列."""
+
+    def __init__(
+        self,
+        stream_name: StreamName,
+        out_queue: queue.Queue[tuple[StreamName, str | None]],
+    ) -> None:
+        self._stream_name = stream_name
+        self._queue = out_queue
+        self._buffer: list[str] = []
+
+    def feed(self, text: str) -> None:
+        for char in text:
+            if char in ("\r", "\n"):
+                self.flush()
+            else:
+                self._buffer.append(char)
+
+    def flush(self) -> None:
+        text = "".join(self._buffer)
+        self._buffer.clear()
+        if text.strip():
+            self._queue.put((self._stream_name, text))
+
+
 class CommandStream(Iterator[StreamEvent]):
     """流式命令句柄：迭代获取实时输出,process 可交给 terminate() 终止。"""
 
     def __init__(self, process: subprocess.Popen[str]) -> None:
-        self.process = process
+        self.process: Any = process
         self._queue: queue.Queue[tuple[StreamName, str | None]] = queue.Queue()
         self._remaining = 2
         self._stopped = False
@@ -81,13 +109,7 @@ class CommandStream(Iterator[StreamEvent]):
 
     def _pump(self, name: StreamName, pipe: IO[str] | None) -> None:
         """后台线程读取单个管道,避免 stdout/stderr 相互阻塞。"""
-        buffer: list[str] = []
-
-        def flush() -> None:
-            text = "".join(buffer)
-            buffer.clear()
-            if text.strip():
-                self._queue.put((name, text))
+        splitter = _LineSplitter(name, self._queue)
 
         try:
             if pipe is not None:
@@ -96,11 +118,8 @@ class CommandStream(Iterator[StreamEvent]):
                     char = pipe.read(1)
                     if not char:
                         break
-                    if char in ("\r", "\n"):
-                        flush()
-                    else:
-                        buffer.append(char)
-                flush()
+                    splitter.feed(char)
+                splitter.flush()
         except (OSError, ValueError):
             # 进程被终止或管道被关闭时读取失败,按流结束处理
             pass
@@ -151,7 +170,7 @@ class CommandStream(Iterator[StreamEvent]):
 
     def wait(self, timeout: float | None = None) -> int:
         """等待命令结束并返回退出码,未消费的输出会被丢弃。"""
-        returncode = self.process.wait(timeout=timeout)
+        returncode = int(self.process.wait(timeout=timeout))
         self._join()
         self._discard()
         self._ended = True
@@ -186,6 +205,176 @@ class CommandStream(Iterator[StreamEvent]):
                 self._queue.get_nowait()
             except queue.Empty:
                 return
+
+
+class _WinPtyStream(CommandStream):
+    """基于 Windows ConPTY (pywinpty) 的流式命令句柄."""
+
+    def __init__(
+        self,
+        command: list[str],
+        *,
+        cwd: Path | None,
+        env: dict[str, str],
+    ) -> None:
+        from winpty import PTY
+
+        self._pty: Any = PTY(120, 30)
+        cmdline = subprocess.list2cmdline(command[1:]) if len(command) > 1 else None
+        env_str = "\0".join(f"{k}={v}" for k, v in env.items()) + "\0"
+        self._pty.spawn(
+            command[0],
+            cmdline=cmdline,
+            cwd=str(cwd) if cwd is not None else None,
+            env=env_str,
+        )
+        self.process = None
+        self._queue: queue.Queue[tuple[StreamName, str | None]] = queue.Queue()
+        self._remaining = 1
+        self._stopped = False
+        self._ended = False
+        self._closing = False
+        self._returncode: int | None = None
+        self._threads = [threading.Thread(target=self._pump_winpty, daemon=True)]
+        self._threads[0].start()
+
+    def _pump_winpty(self) -> None:
+        splitter = _LineSplitter("stdout", self._queue)
+        try:
+            while not self._closing:
+                try:
+                    chunk = self._pty.read(blocking=False)
+                except Exception:
+                    break
+                if chunk:
+                    splitter.feed(chunk)
+                    continue
+                if not self._pty.isalive():
+                    break
+                time.sleep(0.02)
+            with contextlib.suppress(Exception):
+                while True:
+                    chunk = self._pty.read(blocking=False)
+                    if not chunk:
+                        break
+                    splitter.feed(chunk)
+            splitter.flush()
+            with contextlib.suppress(Exception):
+                status = self._pty.get_exitstatus()
+                if status is not None:
+                    self._returncode = int(status)
+        finally:
+            self._queue.put(("stdout", None))
+
+    def wait(self, timeout: float | None = None) -> int:
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while self._pty is not None and self._pty.isalive():
+            if deadline is not None and time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired("pikpak", timeout or 0)
+            time.sleep(0.05)
+        self._join()
+        self._discard()
+        self._ended = True
+        if self._returncode is None and self._pty is not None:
+            with contextlib.suppress(Exception):
+                status = self._pty.get_exitstatus()
+                if status is not None:
+                    self._returncode = int(status)
+        return 0 if self._returncode is None else self._returncode
+
+    def close(self) -> None:
+        self._closing = True
+        if self._pty is not None:
+            try:
+                if self._pty.isalive() and self._pty.pid:
+                    with contextlib.suppress(OSError):
+                        os.kill(int(self._pty.pid), signal.SIGTERM)
+                    deadline = time.monotonic() + 3.0
+                    while self._pty.isalive() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+            finally:
+                self._stopped = True
+                self._join()
+                self._discard()
+                self._pty = None
+        else:
+            self._stopped = True
+            self._join()
+            self._discard()
+
+
+class _UnixPtyStream(CommandStream):
+    """基于 Unix pty 的流式命令句柄."""
+
+    def __init__(
+        self,
+        command: list[str],
+        *,
+        cwd: Path | None,
+        env: dict[str, str],
+    ) -> None:
+        import pty
+
+        openpty = getattr(pty, "openpty", None)
+        if openpty is None:
+            raise OSError("当前平台不支持 Unix pty")
+        master_fd, slave_fd = openpty()
+        try:
+            process = subprocess.Popen(
+                command,
+                stdin=slave_fd,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                close_fds=True,
+                start_new_session=True,
+                cwd=cwd,
+                env=env,
+            )
+        except Exception:
+            os.close(slave_fd)
+            os.close(master_fd)
+            raise
+        os.close(slave_fd)
+
+        self.process = process
+        self._master_fd: int | None = master_fd
+        self._queue: queue.Queue[tuple[StreamName, str | None]] = queue.Queue()
+        self._remaining = 1
+        self._stopped = False
+        self._ended = False
+        self._threads = [threading.Thread(target=self._pump_unix_pty, daemon=True)]
+        self._threads[0].start()
+
+    def _pump_unix_pty(self) -> None:
+        splitter = _LineSplitter("stdout", self._queue)
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        fd = self._master_fd
+        try:
+            while fd is not None:
+                try:
+                    raw = os.read(fd, 4096)
+                except OSError:
+                    break
+                if not raw:
+                    break
+                splitter.feed(decoder.decode(raw))
+            tail = decoder.decode(b"", final=True)
+            if tail:
+                splitter.feed(tail)
+            splitter.flush()
+        finally:
+            if fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+                self._master_fd = None
+            self._queue.put(("stdout", None))
+
+    def close(self) -> None:
+        super().close()
+        if self._master_fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(self._master_fd)
+            self._master_fd = None
 
 
 class CommandExecutor:
@@ -270,10 +459,24 @@ class CommandExecutor:
     def execute_stream(
         self,
         args: Sequence[str | os.PathLike[str]],
+        *,
+        pty: bool = False,
     ) -> CommandStream:
-        """流式执行命令,逐行读取实时输出。"""
+        """流式执行命令,逐行读取实时输出; pty=True 时使用伪终端以保留进度条。"""
         command = self._build_command(args)
-        logger.debug("流式执行命令: %s", command)
+        logger.debug("流式执行命令(pty=%s): %s", pty, command)
+        if pty:
+            try:
+                if os.name == "nt":
+                    return _WinPtyStream(command, cwd=self.cwd, env=self._build_env())
+                return _UnixPtyStream(command, cwd=self.cwd, env=self._build_env())
+            except FileNotFoundError as exc:
+                raise CliNotFoundError(
+                    f"无法启动 pikpak CLI（可执行文件或工作目录不存在）: {command[0]}"
+                ) from exc
+            except OSError as exc:
+                # 某些受限环境无法分配 PTY 时回退到普通管道
+                logger.warning("分配 PTY 失败, 回退到管道模式: %s", exc)
         try:
             process = subprocess.Popen(
                 command,

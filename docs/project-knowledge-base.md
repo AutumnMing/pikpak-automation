@@ -446,7 +446,7 @@ P2 真机验收结果（2026-11-27）：
 - 运行中 `pk jobs cancel` 成功终止 `pikpak.exe` 子进程，任务保持 `cancelled`
 - 无效 `file_id` 按 `--max-attempts 2` 重试后进入 `failed` 并保留 `error`
 - `pk api` 联调：`/health` 200、鉴权 401、提交 202、已结束取消 409 均符合预期
-- 真机限制记录：官方 `pikpak.exe v0.6.0` 在非 TTY 管道下静默进度条（流事件为 0，进度表现为 `0.0 -> 1.0`）；测试目录已移入回收站
+- 真机进度说明：`upload_stream` / `download_stream` 通过 `execute_stream(..., pty=True)` 使用伪终端（Windows `pywinpty` ConPTY / Unix `pty`），已实测可实时采集官方 `pikpak.exe v0.6.0` 进度条百分比；测试目录已移入回收站
 
 真实验收注意：
 

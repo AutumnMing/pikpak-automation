@@ -16,8 +16,8 @@ from dataclasses import dataclass
 _PERCENT_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*%")
 # 阶段提示, 例如 "Downloading movie.mp4..."
 _PHASE_RE = re.compile(r"(Downloading|Uploading|Processing)\s+(.+?)(?:\.{2,}|$)")
-# ANSI 控制序列, 进度条可能带颜色
-_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+# ANSI / OSC 控制序列, 进度条与终端输出可能带颜色或标题控制符
+_ANSI_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]")
 
 
 @dataclass(frozen=True, slots=True)

@@ -21,6 +21,7 @@ from .models import (
     TaskPage,
     UploadResult,
 )
+from .progress import _ANSI_RE
 
 _AUTH_ERROR_CODES = frozenset(
     {"UNAUTHENTICATED", "UNAUTHORIZED", "TOKEN_EXPIRED", "TOKEN_REFRESH_FAILED"}
@@ -247,7 +248,7 @@ class PikPakClient:
             parallel=parallel,
             part_size=part_size,
         )
-        return self._executor.execute_stream([*args, "-F", "json"])
+        return self._executor.execute_stream([*args, "-F", "json"], pty=True)
 
     def download(
         self,
@@ -277,20 +278,23 @@ class PikPakClient:
         """流式下载：stderr 输出进度条，stdout 为阶段提示。"""
         ids = _as_id_list(file_ids)
         args = self._download_args(ids, output=output, parallel=parallel)
-        return self._executor.execute_stream(args)
+        return self._executor.execute_stream(args, pty=True)
 
     def parse_upload_result(self, text: str) -> UploadResult:
-        """解析流式上传输出的最终 JSON。"""
-        payload = _load_json(text)
+        """解析流式上传输出的最终 JSON."""
+        cleaned = _strip_ansi(text)
+        payload = _load_json(cleaned)
         if payload is None:
-            # 进度条可能混在 stdout 中, 从后往前找最后一段合法 JSON
-            for line in reversed(text.splitlines()):
+            # 进度条可能混在输出中, 从后往前找最后一段合法 JSON（兼容单行与多行 JSON）
+            for line in reversed(cleaned.splitlines()):
                 payload = _load_json(line)
                 if payload is not None:
                     break
         if payload is None:
+            payload = _extract_last_json_object(cleaned)
+        if payload is None:
             raise PikPakError(
-                f"无法解析上传结果: {_snippet(text)}",
+                f"无法解析上传结果: {_snippet(cleaned)}",
                 code="INVALID_RESPONSE",
             )
         error = payload.get("error")
@@ -304,9 +308,13 @@ class PikPakClient:
         stderr: str,
         returncode: int,
     ) -> PikPakError:
-        """根据流式命令的输出构造业务错误。"""
+        """根据流式命令的输出构造业务错误."""
         return _error_from_result(
-            CommandResult(returncode=returncode, stdout=stdout, stderr=stderr)
+            CommandResult(
+                returncode=returncode,
+                stdout=_strip_ansi(stdout),
+                stderr=_strip_ansi(stderr),
+            )
         )
 
     def download_urls(
@@ -583,6 +591,27 @@ def _as_id_list(value: str | Sequence[str], label: str = "文件 ID") -> list[st
     if not items or any(not item for item in items):
         raise ValueError(f"至少需要一个非空的{label}")
     return items
+
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text)
+
+
+def _extract_last_json_object(text: str) -> dict[str, Any] | None:
+    decoder = json.JSONDecoder()
+    pos = len(text)
+    while True:
+        idx = text.rfind("{", 0, pos)
+        if idx < 0:
+            return None
+        try:
+            obj, _ = decoder.raw_decode(text, idx)
+        except json.JSONDecodeError:
+            pos = idx
+            continue
+        if isinstance(obj, dict):
+            return obj
+        pos = idx
 
 
 def _load_json(text: str) -> dict[str, Any] | None:
