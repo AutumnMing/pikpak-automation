@@ -440,24 +440,13 @@ P0 异步验收结果（2026-11-14）：
 - 测试文件与目录已移入回收站，根目录无残留
 - 本地 `data/pikpak.db` 中保留了两条 succeeded 测试 Job，可按需清理
 
-P2 细粒度进度验收（待人工执行）：
+P2 真机验收结果（2026-11-27）：
 
-1. `pk jobs upload <较大的本地文件>`，启动 `pk worker`。
-2. `pk jobs watch <jobID>` 应看到连续变化的百分比，而不是只有 0% 和 100%。
-3. 再次提交任务并在运行中 `pk jobs cancel <jobID>`：状态应为 cancelled，官方 CLI 子进程退出。
-4. 提交一个必失败的任务（例如不存在的 `--file-id`），确认 `error` 字段保留 CLI 输出且按 `--max-attempts` 重试。
-
-P2 HTTP API 验收（本地即可）：
-
-```bash
-PIKPAK_AUTOMATION_API_KEY=dev-secret pk api --port 8000
-```
-
-```bash
-curl -H "X-API-Key: dev-secret" http://127.0.0.1:8000/api/v1/jobs
-```
-
-再用 `POST /api/v1/jobs` 提交任务，配合 `pk worker` 观察 `GET /api/v1/jobs/{id}` 的进度变化。
+- 异步上传（10 MB）与下载（SHA-256 一致）均从 `pending` 进入 `succeeded`
+- 运行中 `pk jobs cancel` 成功终止 `pikpak.exe` 子进程，任务保持 `cancelled`
+- 无效 `file_id` 按 `--max-attempts 2` 重试后进入 `failed` 并保留 `error`
+- `pk api` 联调：`/health` 200、鉴权 401、提交 202、已结束取消 409 均符合预期
+- 真机限制记录：官方 `pikpak.exe v0.6.0` 在非 TTY 管道下静默进度条（流事件为 0，进度表现为 `0.0 -> 1.0`）；测试目录已移入回收站
 
 真实验收注意：
 

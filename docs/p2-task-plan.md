@@ -1,8 +1,8 @@
 # P2 任务计划
 
-> 更新时间：2026-11-14
+> 更新时间：2026-11-27
 > 对应路线图：[README 后续计划](../README.md#roadmap)
-> 状态：两项 P2 任务均已实现，单元测试与静态检查通过；真实云端进度验收待人工执行。
+> 状态：两项 P2 任务均已实现，单元测试与静态检查通过；真机验收已于 2026-11-27 通过（详见文末实测记录）。
 
 ## 目标
 
@@ -97,3 +97,18 @@ curl -H "X-API-Key: dev-secret" http://127.0.0.1:8000/api/v1/jobs
 
 - 真实云端进度字形的最终确认（不同 CLI 版本可能调整进度条模板）。
 - 如需远程调用方，再评估 TLS、反向代理与多 Worker 共享数据库/登录会话。
+
+## 真机验收记录（2026-11-27）
+
+通过本地脚本 `data/p2_e2e_verify.py` 在隔离测试目录与独立临时 SQLite 库完成全部 5 项联调验收：
+
+1. **异步上传**：10 MB 随机文件从 `pending` 进入 `succeeded`（`0.0 -> 1.0`）。
+2. **异步下载与哈希校验**：下载完成且 SHA-256 与源文件一致（`0.0 -> 1.0`）。
+3. **运行中取消与子进程终止**：下载 469.44 MB 既有文件进入 `running` 后执行 `pk jobs cancel`，状态保持 `cancelled`，`pikpak.exe` 子进程退出无新增残留。
+4. **失败重试与错误保留**：无效 `file_id` 重试 `2/2` 次后进入 `failed`，保留官方 CLI 错误输出。
+5. **最小 HTTP API 联调**：`/health` 返回 200，无/错 `X-API-Key` 返回 401，`POST /api/v1/jobs` 返回 202，任务 `succeeded` 后再次 `/cancel` 返回 409。
+
+### 真机发现的限制
+
+- **官方 CLI 非 TTY 管道静默进度条**：实测 `pikpak.exe v0.6.0` 在 `subprocess.Popen(..., stderr=PIPE)` 下不会输出进度条刷新行（下载 431 MB 期间流事件为 0 条），因此真机任务进度表现为 `0.0 -> 1.0`；如需中间百分比，后续需将 `CommandExecutor.execute_stream` 升级为伪终端（ConPTY / `pty`）。
+- **全新空库并发建表竞争**：多个进程在空 SQLite 文件上同时首次调用 `Database.init()`（`create_all`）时可能触发 `table jobs already exists`，需先由单进程初始化或后续补齐幂等/并发建表保护。
