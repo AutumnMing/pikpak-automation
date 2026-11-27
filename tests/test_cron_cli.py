@@ -29,7 +29,7 @@ class CronCliTests(unittest.TestCase):
 
     def invoke(self, args: list[str]):
         with patch(
-            "pikpak_automation.cli.main.get_settings",
+            "pikpak_automation.cli.common.get_settings",
             return_value=self.settings,
         ):
             return runner.invoke(app, args)

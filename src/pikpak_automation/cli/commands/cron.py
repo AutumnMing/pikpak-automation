@@ -1,0 +1,196 @@
+"""Cron 定时任务子命令."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+
+from ...core.config import Settings
+from ...tasks import JobKind, ScheduleInfo, validate_cron
+from .. import common
+
+cron_app = typer.Typer(
+    name="cron",
+    help="Cron 定时任务管理。",
+    no_args_is_help=True,
+)
+
+
+@cron_app.command("add")
+def cron_add(
+    name: Annotated[str, typer.Argument(help="调度名称/ID")],
+    cron: Annotated[str, typer.Option("--cron", help="5 段 Cron 表达式，使用 UTC")],
+    kind: Annotated[str, typer.Option("--kind", help="任务类型: upload 或 download")],
+    path: Annotated[
+        Path | None,
+        typer.Option("--path", help="上传的本地路径"),
+    ] = None,
+    parent_id: Annotated[str, typer.Option("-p", "--parent", help="上传目标文件夹 ID")] = "",
+    remote_name: Annotated[
+        str | None,
+        typer.Option("--remote-name", help="上传远端名称"),
+    ] = None,
+    file_id: Annotated[
+        str | None,
+        typer.Option("--file-id", help="下载的文件 ID"),
+    ] = None,
+    output: Annotated[
+        str | None,
+        typer.Option("-o", "--output", help="下载输出路径"),
+    ] = None,
+    parallel: Annotated[
+        int | None,
+        typer.Option("--parallel", help="并发数"),
+    ] = None,
+    part_size: Annotated[
+        str | None,
+        typer.Option("--part-size", help="上传分片大小"),
+    ] = None,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """添加 Cron 任务。"""
+    with common.command_errors():
+        validate_cron(cron)
+        payload = _build_cron_payload(
+            kind,
+            path=path,
+            parent_id=parent_id,
+            remote_name=remote_name,
+            file_id=file_id,
+            output=output,
+            parallel=parallel,
+            part_size=part_size,
+        )
+        info = asyncio.run(_create_schedule(common.get_settings(), name, kind, payload, cron))
+        if json_output:
+            typer.echo(info.model_dump_json(indent=2))
+            return
+        typer.secho(f"已添加 Cron 任务：{info.id}", fg=typer.colors.GREEN)
+        typer.echo(f"类型：{info.kind}")
+        typer.echo(f"Cron：{info.cron} (UTC)")
+        typer.echo("重启 'pk worker' 后生效")
+
+
+@cron_app.command("ls")
+def cron_ls(
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """列出 Cron 任务。"""
+    with common.command_errors():
+        infos = asyncio.run(_list_schedules(common.get_settings()))
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    [info.model_dump(mode="json") for info in infos],
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return
+        if not infos:
+            typer.echo("没有 Cron 任务")
+        for info in infos:
+            state = "enabled" if info.enabled else "disabled"
+            typer.echo(
+                f"{state:<8} {info.id:<20} {info.cron:<15} {info.kind:<10} "
+                f"{json.dumps(info.payload, ensure_ascii=False)}"
+            )
+
+
+@cron_app.command("rm")
+def cron_rm(
+    names: Annotated[list[str], typer.Argument(help="调度名称")],
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """删除 Cron 任务。"""
+    with common.command_errors():
+        if not names:
+            raise ValueError("至少需要一个调度名称")
+        removed, missing = asyncio.run(_delete_schedules(common.get_settings(), names))
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    {"removed": removed, "missing": missing},
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+        else:
+            typer.secho(f"已删除 Cron 任务：{removed} 个", fg=typer.colors.GREEN)
+            if missing:
+                typer.secho(
+                    f"未找到：{', '.join(missing)}",
+                    fg=typer.colors.YELLOW,
+                    err=True,
+                )
+        if removed == 0:
+            raise typer.Exit(code=1)
+
+
+async def _create_schedule(
+    settings: Settings,
+    schedule_id: str,
+    kind: str,
+    payload: dict[str, Any],
+    cron: str,
+) -> ScheduleInfo:
+    async with common.job_repository(settings) as repository:
+        schedule = await repository.create_schedule(schedule_id, kind, cron, payload)
+        return ScheduleInfo.model_validate(schedule)
+
+
+async def _list_schedules(settings: Settings) -> list[ScheduleInfo]:
+    async with common.job_repository(settings) as repository:
+        schedules = await repository.list_schedules()
+        return [ScheduleInfo.model_validate(schedule) for schedule in schedules]
+
+
+async def _delete_schedules(
+    settings: Settings,
+    names: list[str],
+) -> tuple[int, list[str]]:
+    removed = 0
+    missing: list[str] = []
+    async with common.job_repository(settings) as repository:
+        for name in names:
+            if await repository.delete_schedule(name):
+                removed += 1
+            else:
+                missing.append(name)
+    return removed, missing
+
+
+def _build_cron_payload(
+    kind: str,
+    *,
+    path: Path | None,
+    parent_id: str,
+    remote_name: str | None,
+    file_id: str | None,
+    output: str | None,
+    parallel: int | None,
+    part_size: str | None,
+) -> dict[str, Any]:
+    if kind == JobKind.UPLOAD.value:
+        if path is None:
+            raise ValueError("upload 调度需要 --path")
+        return {
+            "path": str(path),
+            "parent_id": parent_id,
+            "name": remote_name,
+            "parallel": parallel if parallel is not None else 3,
+            "part_size": part_size,
+        }
+    if kind == JobKind.DOWNLOAD.value:
+        if not file_id:
+            raise ValueError("download 调度需要 --file-id")
+        return {
+            "file_id": file_id,
+            "output": output,
+            "parallel": parallel if parallel is not None else 8,
+        }
+    raise ValueError("--kind 只能是 upload 或 download")

@@ -77,7 +77,9 @@
 | `src/pikpak_automation/tasks/manager.py` | `TaskManager`、Worker 循环、重试、取消 |
 | `src/pikpak_automation/tasks/handlers.py` | upload/download 内置处理器 |
 | `src/pikpak_automation/tasks/scheduler.py` | `JobScheduler`、Cron 校验、APScheduler 集成 |
-| `src/pikpak_automation/cli/main.py` | `pk` Typer 入口与所有子命令 |
+| `src/pikpak_automation/cli/main.py` | `pk` Typer 根应用装配与入口 |
+| `src/pikpak_automation/cli/common.py` | CLI 公共错误处理、工厂函数与仓储上下文 |
+| `src/pikpak_automation/cli/commands/` | 按领域拆分的 CLI 命令模块（auth/files/task/share/jobs/cron/runtime） |
 | `src/pikpak_automation/api/app.py` | FastAPI 应用工厂与 lifespan |
 | `src/pikpak_automation/api/routes.py` | `/api/v1/jobs` 提交、查询、取消路由 |
 | `src/pikpak_automation/api/dependencies.py` | API Key 校验与任务仓储依赖 |

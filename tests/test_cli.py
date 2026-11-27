@@ -142,13 +142,13 @@ class FakeStream:
 class CliTests(unittest.TestCase):
     def invoke_auth(self, args: Sequence[str], fake: FakeAuthService) -> Result:
         with (
-            patch("pikpak_automation.cli.main._build_auth_service", return_value=fake),
-            patch("pikpak_automation.cli.main._sleep"),
+            patch("pikpak_automation.cli.common.build_auth_service", return_value=fake),
+            patch("pikpak_automation.cli.common.sleep"),
         ):
             return runner.invoke(app, list(args))
 
     def invoke_client(self, args: Sequence[str], client: Any) -> Result:
-        with patch("pikpak_automation.cli.main._build_client", return_value=client):
+        with patch("pikpak_automation.cli.common.build_client", return_value=client):
             return runner.invoke(app, list(args))
 
     def test_help_lists_commands(self):
@@ -243,8 +243,8 @@ class CliTests(unittest.TestCase):
     def test_login_ctrl_c_cancels(self):
         fake = FakeAuthService(_pending(), [_pending()], AuthStatus(logged_in=False))
         with (
-            patch("pikpak_automation.cli.main._build_auth_service", return_value=fake),
-            patch("pikpak_automation.cli.main._sleep", side_effect=KeyboardInterrupt),
+            patch("pikpak_automation.cli.common.build_auth_service", return_value=fake),
+            patch("pikpak_automation.cli.common.sleep", side_effect=KeyboardInterrupt),
         ):
             result = runner.invoke(app, ["login"])
         output = _output(result)
