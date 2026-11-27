@@ -47,6 +47,8 @@ def jobs_upload(
             "parallel": parallel,
             "part_size": part_size,
         }
+        if (profile := common.get_active_profile()) is not None:
+            payload["profile"] = profile
         info = asyncio.run(
             _submit_job(common.get_settings(), JobKind.UPLOAD.value, payload, max_attempts)
         )
@@ -74,6 +76,8 @@ def jobs_download(
             "output": output,
             "parallel": parallel,
         }
+        if (profile := common.get_active_profile()) is not None:
+            payload["profile"] = profile
         info = asyncio.run(
             _submit_job(common.get_settings(), JobKind.DOWNLOAD.value, payload, max_attempts)
         )

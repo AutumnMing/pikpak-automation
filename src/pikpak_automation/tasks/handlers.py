@@ -23,9 +23,18 @@ logger = logging.getLogger(__name__)
 _CANCEL_POLL_INTERVAL = 0.5
 
 
-def build_transfer_service(settings: Settings) -> TransferService:
-    """按配置构建传输服务."""
-    executor = CommandExecutor(executable=settings.pikpak_cli_path)
+def build_transfer_service(
+    settings: Settings,
+    *,
+    profile: str | None = None,
+) -> TransferService:
+    """按配置与 profile 构建传输服务."""
+    profile_dir = settings.resolve_profile_dir(profile)
+    env: dict[str, str] | None = None
+    if profile_dir is not None:
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        env = {"PIKPAK_DIR": str(profile_dir)}
+    executor = CommandExecutor(executable=settings.pikpak_cli_path, env=env)
     client = PikPakClient(executor, timeout=settings.pikpak_timeout)
     return TransferService(client)
 
@@ -36,7 +45,14 @@ def build_builtin_handlers(
     service_factory: Callable[[], TransferService] | None = None,
 ) -> dict[str, JobHandler]:
     """构建 upload/download 任务处理器."""
-    factory = service_factory or (lambda: build_transfer_service(settings))
+
+    def get_service(payload: dict[str, Any]) -> TransferService:
+        if service_factory is not None:
+            return service_factory()
+        raw_profile = payload.get("profile")
+        if raw_profile is not None and not isinstance(raw_profile, str):
+            raise ValueError("任务 payload.profile 必须是字符串")
+        return build_transfer_service(settings, profile=raw_profile)
 
     async def upload(
         payload: dict[str, Any],
@@ -49,7 +65,7 @@ def build_builtin_handlers(
             return {"cancelled": True}
 
         await context.report_progress(0.0, "开始上传")
-        service = factory()
+        service = get_service(payload)
 
         def call(
             report: Callable[[ProgressUpdate], None],
@@ -84,7 +100,7 @@ def build_builtin_handlers(
             return {"cancelled": True}
 
         await context.report_progress(0.0, "开始下载")
-        service = factory()
+        service = get_service(payload)
 
         def call(
             report: Callable[[ProgressUpdate], None],

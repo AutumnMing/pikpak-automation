@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from ..core.config import validate_profile_name
+
 
 class JobSubmitRequest(BaseModel):
     """提交本地异步任务的请求体."""
@@ -24,6 +26,11 @@ class JobSubmitRequest(BaseModel):
             file_id = self.payload.get("file_id")
             if not isinstance(file_id, str) or not file_id:
                 raise ValueError("download 任务需要非空 payload.file_id")
+        profile = self.payload.get("profile")
+        if profile is not None:
+            if not isinstance(profile, str) or not profile:
+                raise ValueError("payload.profile 必须是非空字符串")
+            validate_profile_name(profile)
         return self
 
 

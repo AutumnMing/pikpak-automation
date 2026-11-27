@@ -38,13 +38,13 @@
 - Cron 定时任务：`pk cron add/ls/rm`，Worker 启动时加载已启用调度
 - 细粒度上传/下载进度：解析官方 CLI 进度条，实时写入 Job，取消时终止子进程
 - 最小 HTTP API：`pk api`，health + 任务提交/查询/取消，API Key 认证
+- 多账号 profile：`pk --profile <name>`、`pk profile ls/rm`，通过 `PIKPAK_DIR` 隔离凭证
 - 真实异步上传/下载验收（2026-11-14）
 - 配置、loguru 日志、pytest/ruff/mypy
 
 ### 规划中
 
-- 多账号 profile
-- CI 与发布
+- 多账号 profile 真机双账号验收
 
 ### 当前基线
 

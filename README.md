@@ -18,13 +18,14 @@ PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现�
 - 真实异步上传/下载验收（2026-11-14）：Job 全链路 succeeded，下载内容哈希一致
 - Cron 定时任务：`pk cron add/ls/rm`，Worker 启动时加载已启用的调度
 - 最小 HTTP API：`pk api`，health + 任务提交/查询/取消，API Key 认证
+- 多账号 profile：`pk --profile <name>` 与 `pk profile ls/rm`，通过 `PIKPAK_DIR` 隔离凭证目录，支持异步任务与 Cron 调度透传
 - YAML + 环境变量配置，loguru 日志（控制台 + 文件轮转）
 - pytest / ruff / mypy 质量检查
 - GitHub Actions CI：push 与 PR 自动运行 pytest、ruff、mypy，并构建 wheel/sdist 后在干净环境验证 `pk` 与 `pikpak-automation` 入口
 
 ### 规划中
 
-多账号等，详见 [后续计划](#roadmap)。
+详见 [后续计划](#roadmap)。
 
 ## 环境要求
 
@@ -289,11 +290,13 @@ ARCHITECTURE.md 已于 2026-11-14 同步到当前实现，补充了官方 CLI �
 
 P3 CI 与发布已于 2026-11-15 完成：[.github/workflows/ci.yml](.github/workflows/ci.yml) 在 push 与 PR 上运行 pytest/ruff/mypy，并构建 wheel/sdist、在干净虚拟环境安装 wheel 后验证 `pk --help` 与 `pikpak-automation --help`。
 
+P3 多账号 profile 已实现：支持 `pk --profile <name>` 全局参数、`pk profile ls/rm` 管理，以及 `jobs`/`cron`/`api` 通过 `payload.profile` 隔离 `PIKPAK_DIR`。
+
 以下按优先级排列：
 
 | 优先级 | 任务 | 目标与验收 |
 |---|---|---|
-| P3 | 多账号 profile | 按 `PIKPAK_DIR` 隔离账号；两个账号可独立登录、列目录，互不覆盖凭证 |
+| P3 | 多账号 profile（已完成编码与单测） | 按 `PIKPAK_DIR` 隔离账号；两个账号可独立登录、列目录，互不覆盖凭证 |
 
 ### 暂不做
 

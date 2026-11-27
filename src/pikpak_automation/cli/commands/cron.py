@@ -65,6 +65,8 @@ def cron_add(
             parallel=parallel,
             part_size=part_size,
         )
+        if (profile := common.get_active_profile()) is not None:
+            payload["profile"] = profile
         info = asyncio.run(_create_schedule(common.get_settings(), name, kind, payload, cron))
         if json_output:
             typer.echo(info.model_dump_json(indent=2))

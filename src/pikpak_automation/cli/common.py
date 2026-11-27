@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import time
 from collections.abc import AsyncIterator, Iterator
 
@@ -14,6 +15,21 @@ from ..adapters.pikpak.executor import CommandExecutor, CommandExecutorError
 from ..core.config import Settings, get_settings
 from ..services.auth import AuthService, LoginFlowError
 from ..storage import Database, JobRepository
+
+_active_profile: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "pk_active_profile",
+    default=None,
+)
+
+
+def set_active_profile(profile: str | None) -> None:
+    """设置当前 CLI 调用生效的 profile 名称."""
+    _active_profile.set(profile)
+
+
+def get_active_profile() -> str | None:
+    """获取当前 CLI 调用生效的 profile 名称."""
+    return _active_profile.get()
 
 
 @contextlib.contextmanager
@@ -41,15 +57,28 @@ async def job_repository(settings: Settings) -> AsyncIterator[JobRepository]:
         await database.dispose()
 
 
-def build_client(settings: Settings) -> PikPakClient:
-    """根据配置构建 PikPakClient."""
-    executor = CommandExecutor(executable=settings.pikpak_cli_path)
-    return PikPakClient(executor, timeout=settings.pikpak_timeout)
+def build_executor(settings: Settings, profile: str | None = None) -> CommandExecutor:
+    """根据配置与 profile 构建 CommandExecutor."""
+    selected = profile if profile is not None else get_active_profile()
+    profile_dir = settings.resolve_profile_dir(selected)
+    env: dict[str, str] | None = None
+    if profile_dir is not None:
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        env = {"PIKPAK_DIR": str(profile_dir)}
+    return CommandExecutor(executable=settings.pikpak_cli_path, env=env)
 
 
-def build_auth_service(settings: Settings) -> AuthService:
-    """根据配置构建 AuthService."""
-    return AuthService(build_client(settings))
+def build_client(settings: Settings, profile: str | None = None) -> PikPakClient:
+    """根据配置与 profile 构建 PikPakClient."""
+    return PikPakClient(
+        build_executor(settings, profile=profile),
+        timeout=settings.pikpak_timeout,
+    )
+
+
+def build_auth_service(settings: Settings, profile: str | None = None) -> AuthService:
+    """根据配置与 profile 构建 AuthService."""
+    return AuthService(build_client(settings, profile=profile))
 
 
 def sleep(seconds: float) -> None:
@@ -60,8 +89,11 @@ def sleep(seconds: float) -> None:
 __all__ = [
     "build_auth_service",
     "build_client",
+    "build_executor",
     "command_errors",
+    "get_active_profile",
     "get_settings",
     "job_repository",
+    "set_active_profile",
     "sleep",
 ]

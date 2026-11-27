@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import contextlib
 import sys
+from typing import Annotated
 
 import typer
 
-from ..core.config import get_settings
+from ..core.config import get_settings, validate_profile_name
 from ..core.logging import configure_logging
+from . import common
 from .commands import auth, files, runtime
 from .commands.cron import cron_app
 from .commands.jobs import jobs_app
+from .commands.profile import profile_app
 from .commands.share import share_app
 from .commands.task import task_app
 
@@ -23,8 +26,19 @@ app = typer.Typer(
 
 
 @app.callback()
-def main() -> None:
-    pass
+def main(
+    profile: Annotated[
+        str | None,
+        typer.Option("--profile", help="多账号 profile 名称（隔离 PIKPAK_DIR）"),
+    ] = None,
+) -> None:
+    if profile is not None:
+        try:
+            validate_profile_name(profile)
+        except ValueError as exc:
+            typer.secho(f"错误：{exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from exc
+    common.set_active_profile(profile)
 
 
 auth.register(app)
@@ -33,6 +47,7 @@ app.add_typer(task_app, name="task")
 app.add_typer(share_app, name="share")
 app.add_typer(jobs_app, name="jobs")
 app.add_typer(cron_app, name="cron")
+app.add_typer(profile_app, name="profile")
 runtime.register(app)
 
 

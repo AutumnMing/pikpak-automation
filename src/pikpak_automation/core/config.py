@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -15,6 +17,14 @@ from pydantic_settings import (
 
 CONFIG_ENV = "PIKPAK_AUTOMATION_CONFIG"
 DEFAULT_CONFIG_PATH = Path("config/settings.yaml")
+_PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def validate_profile_name(profile: str) -> str:
+    """校验账号 profile 名称, 防止路径穿越."""
+    if not _PROFILE_NAME_RE.match(profile):
+        raise ValueError(f"非法的 profile 名称: {profile!r}，只允许字母、数字、下划线和连字符")
+    return profile
 
 
 class Settings(BaseSettings):
@@ -30,6 +40,8 @@ class Settings(BaseSettings):
     app_name: str = "pikpak-automation"
     data_dir: Path = Path("data")
     log_dir: Path | None = None
+    profiles_dir: Path | None = None
+    default_profile: str | None = None
     log_level: str = "INFO"
     database_url: str = "sqlite+aiosqlite:///data/pikpak.db"
     pikpak_cli_path: str | None = None
@@ -39,10 +51,36 @@ class Settings(BaseSettings):
     api_key: str | None = None
     worker_concurrency: int = 2
 
+    @field_validator("default_profile")
+    @classmethod
+    def _validate_default_profile(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        return validate_profile_name(value)
+
     @property
     def effective_log_dir(self) -> Path:
         """日志目录, 未显式配置时放在数据目录下."""
         return self.log_dir or self.data_dir / "logs"
+
+    @property
+    def effective_profiles_dir(self) -> Path:
+        """多账号 profile 根目录, 未显式配置时放在数据目录下."""
+        return self.profiles_dir or self.data_dir / "profiles"
+
+    def resolve_profile_name(self, profile: str | None = None) -> str | None:
+        """解析生效的 profile 名称, 未指定时回退到 default_profile."""
+        selected = profile if profile is not None else self.default_profile
+        if selected is None or selected == "":
+            return None
+        return validate_profile_name(selected)
+
+    def resolve_profile_dir(self, profile: str | None = None) -> Path | None:
+        """返回对应 profile 的 PIKPAK_DIR 路径, 未启用 profile 时返回 None."""
+        name = self.resolve_profile_name(profile)
+        if name is None:
+            return None
+        return (self.effective_profiles_dir / name).expanduser()
 
     @classmethod
     def settings_customise_sources(
