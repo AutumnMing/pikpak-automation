@@ -1,6 +1,11 @@
 """存储层单元测试."""
 
+import asyncio
+import tempfile
 import unittest
+from pathlib import Path
+
+from sqlalchemy import text
 
 from pikpak_automation.storage import Database, JobRepository
 
@@ -154,6 +159,39 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual([item.id for item in enabled], ["enabled"])
         self.assertEqual([item.id for item in disabled], ["disabled"])
+
+
+class FileSqliteConcurrencyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_file_sqlite_enables_wal_and_busy_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "wal.db"
+            database = Database(f"sqlite+aiosqlite:///{db_path.as_posix()}")
+            try:
+                await database.init()
+                async with database.session() as session:
+                    journal_mode = str(
+                        (await session.execute(text("PRAGMA journal_mode"))).scalar_one()
+                    )
+                    busy_timeout = int(
+                        (await session.execute(text("PRAGMA busy_timeout"))).scalar_one()
+                    )
+                self.assertEqual(journal_mode.lower(), "wal")
+                self.assertEqual(busy_timeout, 5000)
+            finally:
+                await database.dispose()
+
+    async def test_concurrent_init_on_fresh_file_db(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "concurrent.db"
+            url = f"sqlite+aiosqlite:///{db_path.as_posix()}"
+            databases = [Database(url) for _ in range(4)]
+            try:
+                await asyncio.gather(*(db.init() for db in databases))
+                repo = JobRepository(databases[0].session_factory)
+                job = await repo.create("upload", {"path": "a.txt"})
+                self.assertIsNotNone(await repo.get(job.id))
+            finally:
+                await asyncio.gather(*(db.dispose() for db in databases))
 
 
 if __name__ == "__main__":

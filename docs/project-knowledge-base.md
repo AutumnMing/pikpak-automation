@@ -464,7 +464,7 @@ P2 真机验收结果（2026-11-27）：
 - 取消操作无法中断 `asyncio.to_thread` 之外的阻塞代码；终止由流式读取循环完成。
 - 登录的 pending 会话只存在内存中；进程重启后需要重新发起，但已完成凭证不受影响。
 - 单账号：官方 CLI 凭证按操作系统用户隔离；多账号需要按 `PIKPAK_DIR` 做 profile。
-- SQLite 未启用 WAL；多进程写入可能短暂锁表。
+- 文件 SQLite 已启用 WAL 模式与 5 秒 `busy_timeout`，`Database.init()` 使用 `BEGIN IMMEDIATE` 避免多进程并发建表竞争。
 - 没有 Alembic 迁移；表结构变更需要手动迁移或重建数据库。
 - Cron 配置修改后需要重启 `pk worker` 才会生效；没有 enable/disable、立即触发和下次执行时间展示。
 - Cron 表达式固定使用 UTC，暂不支持按调度指定时区。
