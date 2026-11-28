@@ -157,7 +157,7 @@ class TaskManager:
         async def _is_cancelled() -> bool:
             return await self._repository.is_cancelled(job.id)
 
-        context = JobContext(job.id, _progress, _is_cancelled)
+        context = JobContext(job.id, _progress, _is_cancelled, submit_job=self.submit)
         try:
             if await context.cancelled():
                 return

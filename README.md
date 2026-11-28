@@ -17,6 +17,7 @@ PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现�
 - 细粒度上传/下载进度：通过 `CommandStream` 解析官方 CLI 进度条，实时写入 Job；取消时终止子进程
 - 真实异步上传/下载验收（2026-11-14）：Job 全链路 succeeded，下载内容哈希一致
 - Cron 定时任务：`pk cron add/ls/rm`，Worker 启动时加载已启用的调度
+- 本地批量压缩：`pk compress run/submit`，调用本机 `7z` 分项压缩、校验，并可自动衔接上传与删源
 - 最小 HTTP API：`pk api`，health + 任务提交/查询/取消，API Key 认证
 - 多账号 profile：`pk --profile <name>` 与 `pk profile ls/rm`，通过 `PIKPAK_DIR` 隔离凭证目录，支持异步任务与 Cron 调度透传
 - YAML + 环境变量配置，loguru 日志（控制台 + 文件轮转）
@@ -214,6 +215,23 @@ pk jobs watch <jobID>
 - 上传/下载处理器通过线程执行官方 CLI，并解析其进度条输出，实时写入任务进度
 - 运行中的 `pk jobs cancel` 会终止对应的 CLI 子进程，任务状态保持 `cancelled`
 - Cron 定时任务通过 `pk cron` 管理，配置保存在同一个 SQLite 数据库
+
+### 本地批量压缩（7-Zip）
+
+对源目录第一层的每个文件/子目录分别压缩（支持 `7z`/`zip`、压缩级别、分卷、`7z t` 校验、失败跳过重试与自动衔接上传）：
+
+```bash
+# 同步批量压缩（交互式输入密码，不入库）
+pk compress run ./raw_dir -o ./out_dir -t 7z -l 5 --ask-password
+
+# 压缩校验后自动上传并删除源文件
+pk compress run ./raw_dir -p <folderID> --delete-source
+
+# 提交为异步 compress 任务（压缩成功后自动派生 upload 任务）
+pk compress submit ./raw_dir -v 500m -p <folderID> --delete-source
+```
+
+> 安全说明：异步任务、Cron 与日志均不保存压缩密码，请通过配置 `compress_password` 或环境变量 `PIKPAK_AUTOMATION_COMPRESS_PASSWORD` 提供；因 7-Zip 无 stdin 读密码参数，调用 `7z -p` 时同机其他进程在进程命令行中可见该参数。
 
 ### Cron 定时任务
 

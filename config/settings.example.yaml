@@ -11,3 +11,12 @@ api_port: 8000
 # 启动 'pk api' 前必须设置, 建议使用长随机字符串
 # api_key: change-me
 worker_concurrency: 2
+
+# 本地批量压缩 (7-Zip) 默认配置
+# sevenzip_path: C:\Program Files\7-Zip\7z.exe
+compress_format: 7z
+compress_level: 5
+# compress_volume_size: 500m
+# 密码建议通过环境变量 PIKPAK_AUTOMATION_COMPRESS_PASSWORD 设置, 避免写入明文文件
+# compress_password:
+compress_delete_source: false

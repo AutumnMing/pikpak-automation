@@ -63,6 +63,7 @@
 | `src/pikpak_automation/adapters/pikpak/client.py` | `PikPakClient`、`PikPakError`、认证错误映射、JSON/纯文本兼容 |
 | `src/pikpak_automation/adapters/pikpak/models.py` | 文件、任务、分享、上传结果等 Pydantic 模型 |
 | `src/pikpak_automation/adapters/pikpak/progress.py` | 官方 CLI 进度条解析（百分比与阶段提示） |
+| `src/pikpak_automation/adapters/sevenzip/runner.py` | `SevenZipRunner`、7z 定位、`-bsp1` 进度解析、取消清理与 `7z t` 校验 |
 | `src/pikpak_automation/core/config.py` | `Settings`、YAML/环境变量加载、默认路径 |
 | `src/pikpak_automation/core/logging.py` | loguru 配置、标准库 logging 转发 |
 | `src/pikpak_automation/services/auth.py` | 登录会话状态机、Device Flow 轮询、登出 |
@@ -70,6 +71,7 @@
 | `src/pikpak_automation/services/transfer_service.py` | 上传、下载、直链、播放地址 |
 | `src/pikpak_automation/services/cloud_task_service.py` | 云下载任务 |
 | `src/pikpak_automation/services/share_service.py` | 分享与保存记录 |
+| `src/pikpak_automation/services/compress_service.py` | 扫描第一层子项、命名跳过、批量压缩、校验与删源 |
 | `src/pikpak_automation/storage/database.py` | SQLAlchemy 异步引擎、会话工厂、建表 |
 | `src/pikpak_automation/storage/models.py` | `Job`、`Schedule` ORM 模型 |
 | `src/pikpak_automation/storage/repository.py` | `JobRepository`，任务与 Cron 调度仓储 |
@@ -79,7 +81,7 @@
 | `src/pikpak_automation/tasks/scheduler.py` | `JobScheduler`、Cron 校验、APScheduler 集成 |
 | `src/pikpak_automation/cli/main.py` | `pk` Typer 根应用装配与入口 |
 | `src/pikpak_automation/cli/common.py` | CLI 公共错误处理、工厂函数与仓储上下文 |
-| `src/pikpak_automation/cli/commands/` | 按领域拆分的 CLI 命令模块（auth/files/task/share/jobs/cron/runtime） |
+| `src/pikpak_automation/cli/commands/` | 按领域拆分的 CLI 命令模块（auth/files/task/share/jobs/cron/compress/profile/trash/runtime） |
 | `src/pikpak_automation/api/app.py` | FastAPI 应用工厂与 lifespan |
 | `src/pikpak_automation/api/routes.py` | `/api/v1/jobs` 提交、查询、取消路由 |
 | `src/pikpak_automation/api/dependencies.py` | API Key 校验与任务仓储依赖 |
@@ -472,6 +474,7 @@ P2 真机验收结果（2026-11-27）：
 - 失败重试已支持指数退避（默认基数 2s、上限 60s，`run_once` 保持立即重试）。
 - 测试主要使用 fake，真实 E2E 不是自动化回归测试的一部分。
 - `run_once` 与 `run_forever` 不应同时使用。
+- 7-Zip 密码通过 `-p` 参数传入子进程（7z 无 stdin 读密码选项），同机其他进程可在进程命令行中看到；数据库与日志中已做脱敏/不落盘处理。
 
 <a id="conventions"></a>
 ## 12. 开发约定

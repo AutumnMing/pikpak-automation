@@ -15,6 +15,7 @@ class JobKind(StrEnum):
 
     UPLOAD = "upload"
     DOWNLOAD = "download"
+    COMPRESS = "compress"
 
 
 class JobStatus(StrEnum):
@@ -65,6 +66,7 @@ class ScheduleInfo(BaseModel):
 
 ProgressCallback = Callable[[float, str | None], Awaitable[None]]
 CancelCheck = Callable[[], Awaitable[bool]]
+SubmitJobCallback = Callable[..., Awaitable[JobInfo]]
 
 
 class JobContext:
@@ -75,10 +77,12 @@ class JobContext:
         job_id: str,
         progress: ProgressCallback,
         is_cancelled: CancelCheck,
+        submit_job: SubmitJobCallback | None = None,
     ) -> None:
         self.job_id = job_id
         self._progress = progress
         self._is_cancelled = is_cancelled
+        self._submit_job = submit_job
 
     async def report_progress(
         self,
@@ -91,6 +95,18 @@ class JobContext:
     async def cancelled(self) -> bool:
         """检查任务是否已被取消."""
         return await self._is_cancelled()
+
+    async def submit_job(
+        self,
+        kind: str,
+        payload: dict[str, Any],
+        *,
+        max_attempts: int = 3,
+    ) -> JobInfo:
+        """派生子任务."""
+        if self._submit_job is None:
+            raise RuntimeError("当前任务上下文不支持派生子任务")
+        return await self._submit_job(kind, payload, max_attempts=max_attempts)
 
 
 JobHandler = Callable[[dict[str, Any], JobContext], Awaitable[dict[str, Any]]]

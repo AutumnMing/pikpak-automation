@@ -25,12 +25,18 @@ cron_app = typer.Typer(
 def cron_add(
     name: Annotated[str, typer.Argument(help="调度名称/ID")],
     cron: Annotated[str, typer.Option("--cron", help="5 段 Cron 表达式，使用 UTC")],
-    kind: Annotated[str, typer.Option("--kind", help="任务类型: upload 或 download")],
+    kind: Annotated[
+        str,
+        typer.Option("--kind", help="任务类型: upload、download 或 compress"),
+    ],
     path: Annotated[
         Path | None,
-        typer.Option("--path", help="上传的本地路径"),
+        typer.Option("--path", help="上传或压缩的本地路径"),
     ] = None,
-    parent_id: Annotated[str, typer.Option("-p", "--parent", help="上传目标文件夹 ID")] = "",
+    parent_id: Annotated[
+        str | None,
+        typer.Option("-p", "--parent", help="上传目标文件夹 ID（compress 传入时启用自动上传）"),
+    ] = None,
     remote_name: Annotated[
         str | None,
         typer.Option("--remote-name", help="上传远端名称"),
@@ -51,24 +57,53 @@ def cron_add(
         str | None,
         typer.Option("--part-size", help="上传分片大小"),
     ] = None,
+    output_dir: Annotated[
+        Path | None,
+        typer.Option("--output-dir", help="compress 输出目录"),
+    ] = None,
+    fmt: Annotated[
+        str | None,
+        typer.Option("--format", help="compress 压缩格式: 7z 或 zip"),
+    ] = None,
+    level: Annotated[
+        int | None,
+        typer.Option("--level", help="compress 压缩级别 0-9"),
+    ] = None,
+    volume_size: Annotated[
+        str | None,
+        typer.Option("--volume-size", help="compress 分卷大小"),
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option("--overwrite", help="compress 覆盖已存在的压缩包"),
+    ] = False,
+    delete_source: Annotated[
+        bool | None,
+        typer.Option("--delete-source/--no-delete-source", help="compress 校验及上传成功后删源"),
+    ] = None,
     json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
 ) -> None:
     """添加 Cron 任务。"""
     with common.command_errors():
         validate_cron(cron)
         settings = common.get_settings()
-        resolved_parent = (
-            FileService(common.build_client(settings)).resolve_target(parent_id, kind="folder")
-            if kind == JobKind.UPLOAD.value and parent_id.startswith("/")
-            else parent_id
-        )
+        resolved_parent: str | None = parent_id
+        if kind in (JobKind.UPLOAD.value, JobKind.COMPRESS.value) and (
+            parent_id is not None and parent_id.startswith("/")
+        ):
+            resolved_parent = FileService(common.build_client(settings)).resolve_target(
+                parent_id,
+                kind="folder",
+            )
         resolved_file_id = (
             FileService(common.build_client(settings)).resolve_target(file_id)
             if kind == JobKind.DOWNLOAD.value and file_id is not None and file_id.startswith("/")
             else file_id
         )
+        profile = common.get_active_profile()
         payload = _build_cron_payload(
             kind,
+            settings=settings,
             path=path,
             parent_id=resolved_parent,
             remote_name=remote_name,
@@ -76,8 +111,15 @@ def cron_add(
             output=output,
             parallel=parallel,
             part_size=part_size,
+            output_dir=output_dir,
+            fmt=fmt,
+            level=level,
+            volume_size=volume_size,
+            overwrite=overwrite,
+            delete_source=delete_source,
+            profile=profile,
         )
-        if (profile := common.get_active_profile()) is not None:
+        if profile is not None and kind != JobKind.COMPRESS.value:
             payload["profile"] = profile
         info = asyncio.run(_create_schedule(settings, name, kind, payload, cron))
         if json_output:
@@ -225,20 +267,28 @@ async def _delete_schedules(
 def _build_cron_payload(
     kind: str,
     *,
+    settings: Settings,
     path: Path | None,
-    parent_id: str,
+    parent_id: str | None,
     remote_name: str | None,
     file_id: str | None,
     output: str | None,
     parallel: int | None,
     part_size: str | None,
+    output_dir: Path | None,
+    fmt: str | None,
+    level: int | None,
+    volume_size: str | None,
+    overwrite: bool,
+    delete_source: bool | None,
+    profile: str | None,
 ) -> dict[str, Any]:
     if kind == JobKind.UPLOAD.value:
         if path is None:
             raise ValueError("upload 调度需要 --path")
         return {
             "path": str(path),
-            "parent_id": parent_id,
+            "parent_id": parent_id or "",
             "name": remote_name,
             "parallel": parallel if parallel is not None else 3,
             "part_size": part_size,
@@ -251,4 +301,30 @@ def _build_cron_payload(
             "output": output,
             "parallel": parallel if parallel is not None else 8,
         }
-    raise ValueError("--kind 只能是 upload 或 download")
+    if kind == JobKind.COMPRESS.value:
+        if path is None:
+            raise ValueError("compress 调度需要 --path")
+        payload: dict[str, Any] = {
+            "source_dir": str(path),
+            "output_dir": str(output_dir) if output_dir is not None else None,
+            "format": fmt or settings.compress_format,
+            "level": level if level is not None else settings.compress_level,
+            "volume_size": (
+                volume_size if volume_size is not None else settings.compress_volume_size
+            ),
+            "overwrite": overwrite,
+            "delete_source": (
+                delete_source if delete_source is not None else settings.compress_delete_source
+            ),
+        }
+        if parent_id is not None:
+            upload_cfg: dict[str, Any] = {
+                "parent_id": parent_id,
+                "parallel": parallel if parallel is not None else 3,
+                "part_size": part_size,
+            }
+            if profile is not None:
+                upload_cfg["profile"] = profile
+            payload["upload"] = upload_cfg
+        return payload
+    raise ValueError("--kind 只能是 upload、download 或 compress")

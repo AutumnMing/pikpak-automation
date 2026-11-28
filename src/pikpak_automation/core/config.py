@@ -50,6 +50,27 @@ class Settings(BaseSettings):
     api_port: int = 8000
     api_key: str | None = None
     worker_concurrency: int = 2
+    sevenzip_path: str | None = None
+    compress_format: str = "7z"
+    compress_level: int = 5
+    compress_volume_size: str | None = None
+    compress_password: str | None = None
+    compress_delete_source: bool = False
+
+    @field_validator("compress_format")
+    @classmethod
+    def _validate_compress_format(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in {"7z", "zip"}:
+            raise ValueError(f"不支持的压缩格式: {value!r}，仅支持 7z 或 zip")
+        return normalized
+
+    @field_validator("compress_level")
+    @classmethod
+    def _validate_compress_level(cls, value: int) -> int:
+        if not 0 <= value <= 9:
+            raise ValueError(f"压缩级别必须在 0-9 之间，当前为 {value}")
+        return value
 
     @field_validator("default_profile")
     @classmethod
