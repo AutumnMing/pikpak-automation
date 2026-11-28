@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, call
 
 from pikpak_automation.adapters.pikpak.client import PikPakClient
 from pikpak_automation.adapters.pikpak.models import FilePage, PikPakFile, RestoreResult
-from pikpak_automation.services.file_service import FileService
+from pikpak_automation.services.file_service import FileService, format_bytes, parse_size_bytes
 
 
 class FileServiceTests(unittest.TestCase):
@@ -134,6 +134,39 @@ class FileServiceTests(unittest.TestCase):
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0].path, "/Movies/demo.mp4")
         self.assertEqual(hits[0].file.id, "f1")
+
+    def test_resolve_glob_tree_and_du(self):
+        self.assertEqual(parse_size_bytes("1024"), 1024)
+        self.assertEqual(parse_size_bytes("2 MiB"), 2 * 1024 * 1024)
+        self.assertEqual(format_bytes(2048), "2.00 KiB")
+
+        self.client.list_files.side_effect = [
+            FilePage(files=[PikPakFile(id="d1", name="Movies", kind="folder")]),
+            FilePage(
+                files=[
+                    PikPakFile(id="f1", name="a.mp4", kind="file", size="100"),
+                    PikPakFile(id="f2", name="b.txt", kind="file", size="200"),
+                ]
+            ),
+        ]
+        self.assertEqual(self.service.resolve_glob("/Movies/*.mp4"), ["f1"])
+
+        self.client.list_files.side_effect = [
+            FilePage(files=[PikPakFile(id="d1", name="Movies", kind="folder")]),
+            FilePage(files=[PikPakFile(id="f1", name="a.mp4", kind="file", size="100")]),
+        ]
+        nodes = self.service.tree("", max_depth=1)
+        self.assertEqual(nodes[0].file.id, "d1")
+        self.assertEqual(nodes[0].children[0].file.id, "f1")
+
+        self.client.list_files.side_effect = [
+            FilePage(files=[PikPakFile(id="d1", name="Movies", kind="folder")]),
+            FilePage(files=[PikPakFile(id="f1", name="a.mp4", kind="file", size="150")]),
+        ]
+        usage = self.service.du("")
+        self.assertEqual(usage.files, 1)
+        self.assertEqual(usage.folders, 1)
+        self.assertEqual(usage.total_bytes, 150)
 
 
 if __name__ == "__main__":

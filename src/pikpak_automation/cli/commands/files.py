@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 import typer
 
-from ...services.file_service import FileService
+from ...services.file_service import FileService, TreeNode, format_bytes
 from ...services.transfer_service import TransferService
 from .. import common
 
@@ -21,10 +21,14 @@ def list_files(
         Literal["file", "folder"] | None,
         typer.Option("--type", help="只看 file 或 folder"),
     ] = None,
+    short: Annotated[bool, typer.Option("--short", help="精简输出（隐藏 ID）")] = False,
+    id_only: Annotated[bool, typer.Option("--id-only", help="仅输出条目 ID")] = False,
     json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
 ) -> None:
     """列出目录内容。"""
     with common.command_errors():
+        if short and id_only:
+            raise ValueError("--short 与 --id-only 不能同时使用")
         service = FileService(common.build_client(common.get_settings()))
         resolved_id = service.resolve_target(folder_id, kind="folder")
         page = service.list_files(
@@ -37,10 +41,17 @@ def list_files(
             typer.echo(page.model_dump_json(indent=2))
             return
         if not page.files:
-            typer.echo("目录为空")
+            if not id_only:
+                typer.echo("目录为空")
+            return
         for item in page.files:
-            typer.echo(f"{item.kind or '-':<7} {item.size or '-':>10}  {item.id}  {item.name}")
-        if page.next_page_token:
+            if id_only:
+                typer.echo(item.id)
+            elif short:
+                typer.echo(f"{item.kind or '-':<7} {item.size or '-':>10}  {item.name}")
+            else:
+                typer.echo(f"{item.kind or '-':<7} {item.size or '-':>10}  {item.id}  {item.name}")
+        if page.next_page_token and not id_only:
             typer.echo(f"\n下一页令牌：{page.next_page_token}")
 
 
@@ -258,10 +269,93 @@ def rm(
         typer.secho(f"已移入回收站：{len(resolved_ids)} 项", fg=typer.colors.GREEN)
 
 
+def tree(
+    folder_id: Annotated[str, typer.Argument(help="目录 ID 或 /路径，空表示根目录")] = "",
+    depth: Annotated[int, typer.Option("--depth", min=0, help="最大展示深度")] = 2,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """树状展示云端目录结构。"""
+    with common.command_errors():
+        service = FileService(common.build_client(common.get_settings()))
+        resolved_id = service.resolve_target(folder_id, kind="folder")
+        nodes = service.tree(resolved_id, max_depth=depth)
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    [node.model_dump(mode="json") for node in nodes],
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return
+        typer.echo(folder_id or "/")
+        if not nodes:
+            typer.echo("└── (空)")
+            return
+        _print_tree(nodes)
+
+
+def du(
+    folder_id: Annotated[str, typer.Argument(help="目录 ID 或 /路径，空表示根目录")] = "",
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """统计云端目录文件数与总大小。"""
+    with common.command_errors():
+        service = FileService(common.build_client(common.get_settings()))
+        resolved_id = service.resolve_target(folder_id, kind="folder")
+        usage = service.du(resolved_id)
+        if json_output:
+            typer.echo(usage.model_dump_json(indent=2))
+            return
+        typer.echo(f"目录：{folder_id or '/'}")
+        typer.echo(f"文件：{usage.files} 个，子目录：{usage.folders} 个")
+        typer.echo(f"总大小：{format_bytes(usage.total_bytes)} ({usage.total_bytes} B)")
+
+
+def sync(
+    local_dir: Annotated[Path, typer.Argument(help="本地源目录")],
+    remote_target: Annotated[str, typer.Argument(help="云端目标目录 ID 或 /路径")] = "",
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="仅预览变更，不实际上传")] = False,
+    parallel: Annotated[int, typer.Option("--parallel", help="并发分片数")] = 3,
+    part_size: Annotated[
+        str | None,
+        typer.Option("--part-size", help="分片大小，例如 8MB"),
+    ] = None,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """增量同步本地目录到云端（按名称与大小跳过已存在文件）。"""
+    with common.command_errors():
+        result = TransferService(common.build_client(common.get_settings())).sync(
+            local_dir,
+            remote_target,
+            dry_run=dry_run,
+            parallel=parallel,
+            part_size=part_size,
+        )
+        if json_output:
+            typer.echo(result.model_dump_json(indent=2))
+        else:
+            verb = "待上传" if dry_run else "已上传"
+            typer.secho(
+                f"同步完成：{verb} {len(result.uploaded)}，跳过 {len(result.skipped)}，"
+                f"失败 {len(result.failed)}",
+                fg=typer.colors.GREEN if not result.failed else typer.colors.YELLOW,
+            )
+            for item in result.uploaded:
+                typer.echo(f"  + {item}")
+            for err in result.failed:
+                typer.secho(f"  ! {err['path']}: {err['error']}", fg=typer.colors.RED, err=True)
+        if result.failed:
+            raise typer.Exit(code=1)
+
+
 def register(app: typer.Typer) -> None:
     """注册文件与传输命令到根 Typer 应用."""
     app.command("ls")(list_files)
     app.command()(find)
+    app.command()(tree)
+    app.command()(du)
+    app.command()(sync)
     app.command()(upload)
     app.command()(download)
     app.command()(mkdir)
@@ -270,8 +364,25 @@ def register(app: typer.Typer) -> None:
     app.command()(rm)
 
 
+def _print_tree(nodes: list[TreeNode], prefix: str = "") -> None:
+    for idx, node in enumerate(nodes):
+        is_last = idx == len(nodes) - 1
+        connector = "└── " if is_last else "├── "
+        suffix = "/" if node.file.kind == "folder" else ""
+        typer.echo(f"{prefix}{connector}{node.file.name}{suffix}")
+        if node.children:
+            child_prefix = f"{prefix}{'    ' if is_last else '│   '}"
+            _print_tree(node.children, child_prefix)
+
+
 def _resolve_items(service: FileService, items: list[str]) -> list[str]:
-    return [service.resolve_target(item) if item.startswith("/") else item for item in items]
+    resolved: list[str] = []
+    for item in items:
+        if item.startswith("/"):
+            resolved.extend(service.resolve_glob(item))
+        else:
+            resolved.append(item)
+    return resolved
 
 
 def _split_ids_and_target(items: list[str]) -> tuple[list[str], str]:

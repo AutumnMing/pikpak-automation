@@ -3,7 +3,7 @@
 > 更新时间：2026-11-28
 > 对应路线图：[README 后续计划](../README.md#roadmap)
 > 相关文档：[P2 任务计划](p2-task-plan.md)、[项目知识库](project-knowledge-base.md)、[架构设计](../ARCHITECTURE.md)
-> 状态：第一批（`/` 路径解析、`pk find`、`pk trash ls/restore`）已实现并完成单测；第二、三批待按需推进
+> 状态：第一、二、三批已全部实现并完成单元测试
 
 ## 目标
 

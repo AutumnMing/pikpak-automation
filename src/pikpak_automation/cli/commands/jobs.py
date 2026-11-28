@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -211,22 +212,36 @@ async def _cancel_job(settings: Settings, job_id: str) -> bool:
 
 
 async def _watch_job(settings: Settings, job_id: str, interval: float) -> JobStatus:
+    is_tty = sys.stdout.isatty()
     async with common.job_repository(settings) as repository:
         while True:
             job = await repository.get(job_id)
             if job is None:
                 raise ValueError(f"任务不存在: {job_id}")
             info = JobInfo.model_validate(job)
-            typer.echo(f"{info.status.value:<10} {info.progress:>5.0%}  {info.message or ''}")
+            line = _format_watch_line(info)
+            if is_tty:
+                typer.echo(f"\r{line:<72}", nl=False)
+            else:
+                typer.echo(line)
             if info.status in {
                 JobStatus.SUCCEEDED,
                 JobStatus.FAILED,
                 JobStatus.CANCELLED,
             }:
+                if is_tty:
+                    typer.echo()
                 if info.error:
                     typer.secho(info.error, fg=typer.colors.RED, err=True)
                 return info.status
             await asyncio.sleep(max(0.2, interval))
+
+
+def _format_watch_line(info: JobInfo) -> str:
+    width = 20
+    filled = max(0, min(width, round(info.progress * width)))
+    bar = "=" * filled + "-" * (width - filled)
+    return f"[{bar}] {info.progress:>4.0%}  {info.status.value:<10} {info.message or ''}"
 
 
 def _print_submitted_job(info: JobInfo, json_output: bool) -> None:

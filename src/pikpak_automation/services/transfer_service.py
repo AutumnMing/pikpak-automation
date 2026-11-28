@@ -9,10 +9,13 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from pydantic import BaseModel, Field
+
 from ..adapters.pikpak.client import PikPakClient
-from ..adapters.pikpak.executor import CommandStream, StreamEvent
-from ..adapters.pikpak.models import UploadResult
+from ..adapters.pikpak.executor import CommandExecutorError, CommandStream, StreamEvent
+from ..adapters.pikpak.models import PikPakFile, UploadResult
 from ..adapters.pikpak.progress import ProgressUpdate, parse_progress_line
+from .file_service import FileService, parse_size_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +31,15 @@ _MAX_RUNNING_PROGRESS = 0.99
 
 class TransferCancelled(RuntimeError):
     """传输被用户取消, 子进程已终止."""
+
+
+class SyncResult(BaseModel):
+    """增量目录同步结果."""
+
+    uploaded: list[str] = Field(default_factory=list)
+    skipped: list[str] = Field(default_factory=list)
+    failed: list[dict[str, str]] = Field(default_factory=list)
+    dry_run: bool = False
 
 
 class TransferService:
@@ -164,6 +176,101 @@ class TransferService:
         """获取流媒体播放地址."""
         return self._client.play_url(file_id)
 
+    def sync(
+        self,
+        local_dir: str | os.PathLike[str],
+        remote_target: str = "",
+        *,
+        dry_run: bool = False,
+        parallel: int = 3,
+        part_size: str | None = None,
+    ) -> SyncResult:
+        """增量同步本地目录到云端（对比文件名与大小, 跳过已存在文件）."""
+        root = Path(local_dir)
+        if not root.is_dir():
+            raise ValueError(f"本地目录不存在: {root}")
+
+        file_service = FileService(self._client)
+        base_remote_id: str | None = ""
+        if remote_target.startswith("/"):
+            if dry_run:
+                try:
+                    base_remote_id = file_service.resolve_path(remote_target, kind="folder")
+                except ValueError:
+                    base_remote_id = None
+            else:
+                base_remote_id = file_service.ensure_folder_path(remote_target)
+        elif remote_target:
+            base_remote_id = remote_target
+
+        folder_id_by_rel: dict[Path, str | None] = {Path("."): base_remote_id}
+        listing_cache: dict[str, dict[str, PikPakFile]] = {}
+
+        def list_folder(fid: str) -> dict[str, PikPakFile]:
+            if fid not in listing_cache:
+                listing_cache[fid] = {item.name: item for item in file_service.iter_files(fid)}
+            return listing_cache[fid]
+
+        def resolve_remote_folder(rel_dir: Path) -> str | None:
+            if rel_dir in folder_id_by_rel:
+                return folder_id_by_rel[rel_dir]
+            parent_id = resolve_remote_folder(rel_dir.parent)
+            if parent_id is None:
+                folder_id_by_rel[rel_dir] = None
+                return None
+            existing = list_folder(parent_id).get(rel_dir.name)
+            if existing is not None and existing.kind == "folder":
+                folder_id_by_rel[rel_dir] = existing.id
+                return existing.id
+            if dry_run:
+                folder_id_by_rel[rel_dir] = None
+                return None
+            sub_path = "/" + rel_dir.as_posix()
+            # 在已解析的 parent_id 下创建单级目录
+            created = file_service.create_folder(rel_dir.name, parent_id=parent_id)
+            created_id = created.get("id") if isinstance(created.get("id"), str) else None
+            if not created_id:
+                listing_cache.pop(parent_id, None)
+                refreshed = list_folder(parent_id).get(rel_dir.name)
+                created_id = refreshed.id if refreshed is not None else None
+            if not created_id:
+                raise ValueError(f"创建远端目录失败: {sub_path}")
+            listing_cache[created_id] = {}
+            folder_id_by_rel[rel_dir] = created_id
+            return created_id
+
+        result = SyncResult(dry_run=dry_run)
+        local_files = sorted(
+            (p for p in root.rglob("*") if p.is_file()),
+            key=lambda p: p.relative_to(root).as_posix(),
+        )
+        for local_file in local_files:
+            rel = local_file.relative_to(root)
+            rel_posix = rel.as_posix()
+            try:
+                remote_folder_id = resolve_remote_folder(rel.parent)
+                if remote_folder_id is not None:
+                    remote_item = list_folder(remote_folder_id).get(local_file.name)
+                    if (
+                        remote_item is not None
+                        and remote_item.kind != "folder"
+                        and _is_same_file(remote_item, local_file.stat().st_size)
+                    ):
+                        result.skipped.append(rel_posix)
+                        continue
+                if not dry_run:
+                    assert remote_folder_id is not None
+                    self.upload(
+                        local_file,
+                        parent_id=remote_folder_id,
+                        parallel=parallel,
+                        part_size=part_size,
+                    )
+                result.uploaded.append(rel_posix)
+            except CommandExecutorError as exc:
+                result.failed.append({"path": rel_posix, "error": str(exc)})
+        return result
+
     @staticmethod
     def _consume(
         stream: CommandStream,
@@ -210,3 +317,14 @@ class TransferService:
 def _collect(event: StreamEvent, stdout: list[str], stderr: list[str]) -> None:
     """按来源收集输出行."""
     (stdout if event.stream == "stdout" else stderr).append(event.text)
+
+
+def _is_same_file(remote_item: PikPakFile, local_size: int) -> bool:
+    raw = (remote_item.size or "").strip()
+    if not raw or raw == "-":
+        return False
+    if raw.isdigit():
+        return int(raw) == local_size
+    parsed = parse_size_bytes(raw)
+    tolerance = max(1024, int(local_size * 0.01))
+    return abs(parsed - local_size) <= tolerance

@@ -11,14 +11,15 @@ from .auth import (
     LoginState,
 )
 from .cloud_task_service import CloudTaskService
-from .file_service import FileKind, FileService, SearchHit, UrlType
+from .file_service import DiskUsage, FileKind, FileService, SearchHit, TreeNode, UrlType
 from .share_service import ShareService
-from .transfer_service import TransferCancelled, TransferService
+from .transfer_service import SyncResult, TransferCancelled, TransferService
 
 __all__ = [
     "AuthService",
     "AuthStatus",
     "CloudTaskService",
+    "DiskUsage",
     "FileKind",
     "FileService",
     "InMemoryLoginSessionStore",
@@ -29,7 +30,9 @@ __all__ = [
     "LoginState",
     "SearchHit",
     "ShareService",
+    "SyncResult",
     "TransferCancelled",
     "TransferService",
+    "TreeNode",
     "UrlType",
 ]

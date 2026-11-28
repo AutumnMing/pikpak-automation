@@ -10,7 +10,7 @@ PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现�
 
 - 官方 `pikpak` CLI 适配层（`CommandExecutor` + `PikPakClient`）
 - 设备码登录流程管理与 `pk` 命令行入口
-- 文件浏览、搜索、上传、下载、创建目录、移动、复制、删除（支持原生 ID 与 `/` 开头云端路径自动解析、`pk find` 递归搜索、`pk mkdir --parents`、`pk trash ls/restore`）
+- 文件浏览、搜索、树状展示、空间统计、增量同步、上传、下载、创建目录、移动、复制、删除（支持原生 ID、`/` 开头云端路径解析与通配符批量匹配、`pk find`、`pk tree`、`pk du`、`pk sync`、`pk mkdir --parents`、`pk trash ls/restore`）
 - 云下载任务管理：`pk task add/ls/get/watch/rm`
 - 分享管理：`pk share create/ls/get/restore/rm/history`
 - 本地异步任务：`pk jobs`、`pk worker`，SQLite 持久化、重试、取消、进度与进程恢复

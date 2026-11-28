@@ -160,6 +160,9 @@ class CliTests(unittest.TestCase):
             "status",
             "ls",
             "find",
+            "tree",
+            "du",
+            "sync",
             "upload",
             "download",
             "mkdir",
@@ -817,6 +820,29 @@ class CliTests(unittest.TestCase):
         res = self.invoke_client(["mkdir", "/A", "--parents", "--json"], client)
         self.assertEqual(res.exit_code, 0, res.output)
         self.assertEqual(json.loads(res.output), {"id": "d1", "path": "/A"})
+
+    def test_tree_du_and_ls_short_id_only(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_files.return_value = FilePage(
+            files=[PikPakFile(id="f1", name="a.mp4", kind="file", size="100")]
+        )
+
+        short_res = self.invoke_client(["ls", "--short"], client)
+        self.assertEqual(short_res.exit_code, 0, short_res.output)
+        self.assertNotIn("f1", short_res.output)
+        self.assertIn("a.mp4", short_res.output)
+
+        id_res = self.invoke_client(["ls", "--id-only"], client)
+        self.assertEqual(id_res.exit_code, 0, id_res.output)
+        self.assertEqual(id_res.output.strip(), "f1")
+
+        tree_res = self.invoke_client(["tree", "--depth", "0"], client)
+        self.assertEqual(tree_res.exit_code, 0, tree_res.output)
+        self.assertIn("a.mp4", tree_res.output)
+
+        du_res = self.invoke_client(["du", "--json"], client)
+        self.assertEqual(du_res.exit_code, 0, du_res.output)
+        self.assertEqual(json.loads(du_res.output)["total_bytes"], 100)
 
 
 if __name__ == "__main__":

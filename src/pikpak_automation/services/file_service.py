@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import fnmatch
 import logging
+import re
 from collections import deque
 from collections.abc import Iterator, Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..adapters.pikpak.client import PikPakClient
 from ..adapters.pikpak.models import FilePage, PikPakFile, RestoreResult
@@ -18,12 +19,69 @@ logger = logging.getLogger(__name__)
 FileKind = Literal["file", "folder"]
 UrlType = Literal["download", "play", "all"]
 
+_SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([KMGTP]?i?B)?\s*$", re.IGNORECASE)
+_SIZE_UNITS: dict[str, int] = {
+    "": 1,
+    "B": 1,
+    "KB": 1000,
+    "MB": 1000**2,
+    "GB": 1000**3,
+    "TB": 1000**4,
+    "PB": 1000**5,
+    "KIB": 1024,
+    "MIB": 1024**2,
+    "GIB": 1024**3,
+    "TIB": 1024**4,
+    "PIB": 1024**5,
+}
+
 
 class SearchHit(BaseModel):
     """文件搜索命中结果."""
 
     path: str
     file: PikPakFile
+
+
+class TreeNode(BaseModel):
+    """云端目录树节点."""
+
+    file: PikPakFile
+    children: list[TreeNode] = Field(default_factory=list)
+
+
+class DiskUsage(BaseModel):
+    """云端目录空间占用统计."""
+
+    files: int = 0
+    folders: int = 0
+    total_bytes: int = 0
+
+
+def parse_size_bytes(size: str | None) -> int:
+    """将官方 CLI 返回的大小字符串解析为字节数, 无法解析时返回 0."""
+    if not size or size == "-":
+        return 0
+    match = _SIZE_RE.match(size)
+    if match is None:
+        return 0
+    value = float(match.group(1))
+    unit = (match.group(2) or "").upper()
+    factor = _SIZE_UNITS.get(unit)
+    if factor is None:
+        return 0
+    return int(value * factor)
+
+
+def format_bytes(total: int) -> str:
+    """将字节数格式化为易读大小."""
+    units = ("B", "KiB", "MiB", "GiB", "TiB")
+    size = float(max(0, total))
+    for unit in units[:-1]:
+        if size < 1024.0:
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.2f} {unit}"
+        size /= 1024.0
+    return f"{size:.2f} {units[-1]}"
 
 
 class FileService:
@@ -169,6 +227,61 @@ class FileService:
                 if item.kind == "folder" and (max_depth is None or depth < max_depth):
                     queue.append((item.id, item_path, depth + 1))
         return hits
+
+    def resolve_glob(self, pattern: str, *, kind: FileKind | None = None) -> list[str]:
+        """展开包含通配符的 /路径 为匹配的云端 ID 列表."""
+        if not pattern.startswith("/") or not any(ch in pattern for ch in "*?[]"):
+            return [self.resolve_target(pattern, kind=kind)]
+        stripped = pattern.rstrip("/")
+        if "/" not in stripped[1:]:
+            parent_path = "/"
+            name_pattern = stripped[1:]
+        else:
+            parent_path, name_pattern = stripped.rsplit("/", 1)
+            if not parent_path:
+                parent_path = "/"
+        parent_id = self.resolve_path(parent_path, kind="folder")
+        lowered = name_pattern.lower()
+        matches = [
+            item.id
+            for item in self.iter_files(parent_id, kind=kind)
+            if fnmatch.fnmatchcase(item.name.lower(), lowered)
+        ]
+        if not matches:
+            raise ValueError(f"未找到匹配云端路径的文件: {pattern}")
+        return matches
+
+    def tree(self, parent_id: str = "", *, max_depth: int = 2) -> list[TreeNode]:
+        """构建云端目录树."""
+        if max_depth < 0:
+            raise ValueError("max_depth 不能小于 0")
+        return self._build_tree(parent_id, depth=0, max_depth=max_depth)
+
+    def _build_tree(self, parent_id: str, *, depth: int, max_depth: int) -> list[TreeNode]:
+        nodes: list[TreeNode] = []
+        for item in self.iter_files(parent_id):
+            children: list[TreeNode] = []
+            if item.kind == "folder" and depth < max_depth:
+                children = self._build_tree(item.id, depth=depth + 1, max_depth=max_depth)
+            nodes.append(TreeNode(file=item, children=children))
+        return nodes
+
+    def du(self, parent_id: str = "") -> DiskUsage:
+        """递归统计指定目录下的文件数、目录数与总字节数."""
+        files = 0
+        folders = 0
+        total_bytes = 0
+        queue: deque[str] = deque([parent_id])
+        while queue:
+            current = queue.popleft()
+            for item in self.iter_files(current):
+                if item.kind == "folder":
+                    folders += 1
+                    queue.append(item.id)
+                else:
+                    files += 1
+                    total_bytes += parse_size_bytes(item.size)
+        return DiskUsage(files=files, folders=folders, total_bytes=total_bytes)
 
     def get_file(
         self,
