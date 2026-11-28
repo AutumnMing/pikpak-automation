@@ -10,6 +10,7 @@ from typing import Annotated, Any
 import typer
 
 from ...core.config import Settings
+from ...services.file_service import FileService
 from ...tasks import JobKind, ScheduleInfo, next_cron_fire_time, validate_cron
 from .. import common
 
@@ -55,19 +56,30 @@ def cron_add(
     """添加 Cron 任务。"""
     with common.command_errors():
         validate_cron(cron)
+        settings = common.get_settings()
+        resolved_parent = (
+            FileService(common.build_client(settings)).resolve_target(parent_id, kind="folder")
+            if kind == JobKind.UPLOAD.value and parent_id.startswith("/")
+            else parent_id
+        )
+        resolved_file_id = (
+            FileService(common.build_client(settings)).resolve_target(file_id)
+            if kind == JobKind.DOWNLOAD.value and file_id is not None and file_id.startswith("/")
+            else file_id
+        )
         payload = _build_cron_payload(
             kind,
             path=path,
-            parent_id=parent_id,
+            parent_id=resolved_parent,
             remote_name=remote_name,
-            file_id=file_id,
+            file_id=resolved_file_id,
             output=output,
             parallel=parallel,
             part_size=part_size,
         )
         if (profile := common.get_active_profile()) is not None:
             payload["profile"] = profile
-        info = asyncio.run(_create_schedule(common.get_settings(), name, kind, payload, cron))
+        info = asyncio.run(_create_schedule(settings, name, kind, payload, cron))
         if json_output:
             typer.echo(info.model_dump_json(indent=2))
             return

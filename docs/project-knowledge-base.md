@@ -30,7 +30,7 @@
 
 - 官方 CLI 适配层：`CommandExecutor`、`PikPakClient`、Pydantic 数据模型
 - 设备码登录：`AuthService`、`pk login`、`pk status`
-- 文件操作：`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm`
+- 文件操作：`ls`、`find`、`upload`、`download`、`mkdir`（含 `--parents`）、`mv`、`cp`、`rm`（支持原生 ID 与 `/` 开头云端路径解析）、`pk trash ls/restore`
 - 云下载任务：`pk task add/ls/get/watch/rm`
 - 分享管理：`pk share create/ls/get/restore/rm/history`
 - 本地异步任务：`pk jobs`、`pk worker`

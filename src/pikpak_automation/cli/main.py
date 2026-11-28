@@ -17,6 +17,7 @@ from .commands.jobs import jobs_app
 from .commands.profile import profile_app
 from .commands.share import share_app
 from .commands.task import task_app
+from .commands.trash import trash_app
 
 app = typer.Typer(
     name="pk",
@@ -48,6 +49,7 @@ app.add_typer(share_app, name="share")
 app.add_typer(jobs_app, name="jobs")
 app.add_typer(cron_app, name="cron")
 app.add_typer(profile_app, name="profile")
+app.add_typer(trash_app, name="trash")
 runtime.register(app)
 
 

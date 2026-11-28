@@ -159,6 +159,7 @@ class CliTests(unittest.TestCase):
             "login",
             "status",
             "ls",
+            "find",
             "upload",
             "download",
             "mkdir",
@@ -169,6 +170,7 @@ class CliTests(unittest.TestCase):
             "api",
             "task",
             "share",
+            "trash",
             "jobs",
             "cron",
             "profile",
@@ -775,6 +777,46 @@ class CliTests(unittest.TestCase):
         self.assertIn("T", output)
         self.assertIn("下一页令牌", output)
         client.share_history.assert_called_once_with(limit=5, token=None)
+
+    def test_ls_resolves_cloud_path_and_find_and_trash(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_files.side_effect = [
+            FilePage(files=[PikPakFile(id="d1", name="Movies", kind="folder")]),
+            FilePage(files=[PikPakFile(id="f1", name="a.mp4", kind="file", size="10MB")]),
+            FilePage(files=[PikPakFile(id="f1", name="a.mp4", kind="file", size="10MB")]),
+        ]
+        client.list_trash.return_value = FilePage(
+            files=[PikPakFile(id="t1", name="old.mp4", kind="file", delete_time="2026-12-01")]
+        )
+        client.restore_trash.return_value = RestoreResult(status="accepted", ids=["t1"])
+
+        ls_res = self.invoke_client(["ls", "/Movies", "--json"], client)
+        self.assertEqual(ls_res.exit_code, 0, ls_res.output)
+        self.assertEqual(json.loads(ls_res.output)["files"][0]["id"], "f1")
+
+        find_res = self.invoke_client(["find", "*.mp4", "--json"], client)
+        self.assertEqual(find_res.exit_code, 0, find_res.output)
+        self.assertEqual(json.loads(find_res.output)[0]["path"], "/a.mp4")
+
+        trash_ls = self.invoke_client(["trash", "ls", "--json"], client)
+        self.assertEqual(trash_ls.exit_code, 0, trash_ls.output)
+        self.assertEqual(json.loads(trash_ls.output)["files"][0]["id"], "t1")
+
+        trash_restore = self.invoke_client(["trash", "restore", "t1", "--json"], client)
+        self.assertEqual(trash_restore.exit_code, 0, trash_restore.output)
+        self.assertEqual(json.loads(trash_restore.output)["ids"], ["t1"])
+
+    def test_mkdir_parents_creates_nested_path(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_files.side_effect = [
+            FilePage(files=[]),
+            FilePage(files=[PikPakFile(id="d1", name="A", kind="folder")]),
+        ]
+        client.create_folder.return_value = {"status": "ok"}
+
+        res = self.invoke_client(["mkdir", "/A", "--parents", "--json"], client)
+        self.assertEqual(res.exit_code, 0, res.output)
+        self.assertEqual(json.loads(res.output), {"id": "d1", "path": "/A"})
 
 
 if __name__ == "__main__":

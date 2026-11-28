@@ -10,6 +10,7 @@ from typing import Annotated, Any
 import typer
 
 from ...core.config import Settings
+from ...services.file_service import FileService
 from ...tasks import JobInfo, JobKind, JobStatus
 from .. import common
 
@@ -40,18 +41,22 @@ def jobs_upload(
     with common.command_errors():
         if not path.exists():
             raise FileNotFoundError(f"本地路径不存在: {path}")
+        settings = common.get_settings()
+        resolved_parent = (
+            FileService(common.build_client(settings)).resolve_target(parent_id, kind="folder")
+            if parent_id.startswith("/")
+            else parent_id
+        )
         payload: dict[str, Any] = {
             "path": str(path),
-            "parent_id": parent_id,
+            "parent_id": resolved_parent,
             "name": name,
             "parallel": parallel,
             "part_size": part_size,
         }
         if (profile := common.get_active_profile()) is not None:
             payload["profile"] = profile
-        info = asyncio.run(
-            _submit_job(common.get_settings(), JobKind.UPLOAD.value, payload, max_attempts)
-        )
+        info = asyncio.run(_submit_job(settings, JobKind.UPLOAD.value, payload, max_attempts))
         _print_submitted_job(info, json_output)
 
 
@@ -71,16 +76,20 @@ def jobs_download(
 ) -> None:
     """提交本地下载任务。"""
     with common.command_errors():
+        settings = common.get_settings()
+        resolved_file_id = (
+            FileService(common.build_client(settings)).resolve_target(file_id)
+            if file_id.startswith("/")
+            else file_id
+        )
         payload: dict[str, Any] = {
-            "file_id": file_id,
+            "file_id": resolved_file_id,
             "output": output,
             "parallel": parallel,
         }
         if (profile := common.get_active_profile()) is not None:
             payload["profile"] = profile
-        info = asyncio.run(
-            _submit_job(common.get_settings(), JobKind.DOWNLOAD.value, payload, max_attempts)
-        )
+        info = asyncio.run(_submit_job(settings, JobKind.DOWNLOAD.value, payload, max_attempts))
         _print_submitted_job(info, json_output)
 
 

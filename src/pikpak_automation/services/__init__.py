@@ -11,7 +11,7 @@ from .auth import (
     LoginState,
 )
 from .cloud_task_service import CloudTaskService
-from .file_service import FileKind, FileService, UrlType
+from .file_service import FileKind, FileService, SearchHit, UrlType
 from .share_service import ShareService
 from .transfer_service import TransferCancelled, TransferService
 
@@ -27,6 +27,7 @@ __all__ = [
     "LoginSessionStore",
     "LoginSessionView",
     "LoginState",
+    "SearchHit",
     "ShareService",
     "TransferCancelled",
     "TransferService",

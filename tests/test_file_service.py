@@ -74,6 +74,67 @@ class FileServiceTests(unittest.TestCase):
         self.client.list_trash.assert_called_once_with(limit=10, token="t")
         self.client.restore_trash.assert_called_once_with("t1")
 
+    def test_resolve_target_and_path(self):
+        self.assertEqual(self.service.resolve_target(""), "")
+        self.assertEqual(self.service.resolve_target("folder123"), "folder123")
+        self.assertEqual(self.service.resolve_path("/"), "")
+
+        self.client.list_files.side_effect = [
+            FilePage(files=[PikPakFile(id="d1", name="Movies", kind="folder")]),
+            FilePage(files=[PikPakFile(id="f1", name="demo.mp4", kind="file")]),
+        ]
+        resolved = self.service.resolve_path("/Movies/demo.mp4", kind="file")
+        self.assertEqual(resolved, "f1")
+
+    def test_resolve_path_errors_on_missing_or_conflict(self):
+        self.client.list_files.return_value = FilePage(files=[])
+        with self.assertRaisesRegex(ValueError, "云端路径不存在"):
+            self.service.resolve_path("/Missing")
+
+        self.client.list_files.return_value = FilePage(
+            files=[
+                PikPakFile(id="d1", name="Dup", kind="folder"),
+                PikPakFile(id="d2", name="Dup", kind="folder"),
+            ]
+        )
+        with self.assertRaisesRegex(ValueError, "同名冲突"):
+            self.service.resolve_path("/Dup")
+
+    def test_ensure_folder_path_creates_missing_segments(self):
+        self.client.list_files.side_effect = [
+            FilePage(files=[PikPakFile(id="d1", name="Backup", kind="folder")]),
+            FilePage(files=[]),
+            FilePage(files=[PikPakFile(id="d2", name="2026", kind="folder")]),
+        ]
+        self.client.create_folder.return_value = {"status": "ok", "message": "Created"}
+
+        folder_id = self.service.ensure_folder_path("/Backup/2026")
+
+        self.assertEqual(folder_id, "d2")
+        self.client.create_folder.assert_called_once_with("2026", parent_id="d1")
+
+    def test_find_recurses_and_matches_wildcard(self):
+        self.client.list_files.side_effect = [
+            FilePage(
+                files=[
+                    PikPakFile(id="d1", name="Movies", kind="folder"),
+                    PikPakFile(id="f0", name="notes.txt", kind="file"),
+                ]
+            ),
+            FilePage(
+                files=[
+                    PikPakFile(id="f1", name="demo.mp4", kind="file"),
+                    PikPakFile(id="f2", name="cover.jpg", kind="file"),
+                ]
+            ),
+        ]
+
+        hits = self.service.find("*.mp4", kind="file")
+
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].path, "/Movies/demo.mp4")
+        self.assertEqual(hits[0].file.id, "f1")
+
 
 if __name__ == "__main__":
     unittest.main()
