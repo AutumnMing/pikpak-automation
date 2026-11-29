@@ -1,4 +1,4 @@
-"""云端文件本地索引仓储."""
+"""云端文件本地索引仓储（冷热分离双表：cloud_nodes + cloud_file_details）."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from sqlalchemy import CursorResult, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from .models import CloudFile, SyncRun, utcnow
+from .models import CloudFileDetail, CloudNode, SyncRun, utcnow
 
 _UPSERT_BATCH_SIZE = 100
 
@@ -31,7 +31,10 @@ class CatalogEntry:
     size_bytes: int = 0
     mime_type: str | None = None
     hash: str | None = None
+    source_type: str = "upload"
+    source_platform: str | None = None
     source_url: str | None = None
+    original_share_id: str | None = None
     source_task_id: str | None = None
     duration_sec: int | None = None
     width: int | None = None
@@ -45,6 +48,36 @@ class CatalogEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class CatalogRecord:
+    """联表查询后的完整文件/目录视图."""
+
+    profile: str
+    id: str
+    parent_id: str
+    path: str
+    name: str
+    kind: str
+    size_bytes: int
+    trashed: bool
+    last_seen_at: datetime
+    mime_type: str | None = None
+    hash: str | None = None
+    source_type: str = "upload"
+    source_platform: str | None = None
+    source_url: str | None = None
+    original_share_id: str | None = None
+    source_task_id: str | None = None
+    duration_sec: int | None = None
+    width: int | None = None
+    height: int | None = None
+    starred: bool = False
+    cloud_created_at: datetime | None = None
+    cloud_modified_at: datetime | None = None
+    raw_data: dict[str, Any] = field(default_factory=dict)
+    detail_synced_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class CatalogStats:
     """本地索引库统计汇总."""
 
@@ -53,12 +86,13 @@ class CatalogStats:
     folders: int
     trashed: int
     total_bytes: int
+    by_source_type: dict[str, int] = field(default_factory=dict)
     last_sync: SyncRun | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class CatalogTreeRow:
-    """用于组装本地目录树的轻量投影行（不含 raw_data）."""
+    """用于组装本地目录树的轻量投影行（仅查窄表，不含 raw_data）."""
 
     id: str
     parent_id: str
@@ -75,41 +109,55 @@ class CatalogRepository:
         self._session_factory = session_factory
 
     async def upsert_files(self, entries: Sequence[CatalogEntry]) -> int:
-        """按 (profile, id) 幂等批量写入或更新文件索引."""
+        """按 (profile, id) 幂等批量写入或更新双表索引."""
         if not entries:
             return 0
         total = 0
         async with self._session_factory() as session:
             for start in range(0, len(entries), _UPSERT_BATCH_SIZE):
                 batch = entries[start : start + _UPSERT_BATCH_SIZE]
-                rows = [_entry_to_row(item) for item in batch]
-                stmt = sqlite_insert(CloudFile).values(rows)
-                excluded = stmt.excluded
-                stmt = stmt.on_conflict_do_update(
-                    index_elements=[CloudFile.profile, CloudFile.id],
+                node_rows = [_entry_to_node_row(item) for item in batch]
+                node_stmt = sqlite_insert(CloudNode).values(node_rows)
+                node_exc = node_stmt.excluded
+                node_stmt = node_stmt.on_conflict_do_update(
+                    index_elements=[CloudNode.profile, CloudNode.id],
                     set_={
-                        "parent_id": excluded.parent_id,
-                        "path": excluded.path,
-                        "name": excluded.name,
-                        "kind": excluded.kind,
-                        "size_bytes": excluded.size_bytes,
-                        "mime_type": excluded.mime_type,
-                        "hash": excluded.hash,
-                        "source_url": excluded.source_url,
-                        "source_task_id": excluded.source_task_id,
-                        "duration_sec": excluded.duration_sec,
-                        "width": excluded.width,
-                        "height": excluded.height,
-                        "starred": excluded.starred,
-                        "trashed": excluded.trashed,
-                        "cloud_created_at": excluded.cloud_created_at,
-                        "cloud_modified_at": excluded.cloud_modified_at,
-                        "raw_data": excluded.raw_data,
-                        "last_seen_at": excluded.last_seen_at,
+                        "parent_id": node_exc.parent_id,
+                        "path": node_exc.path,
+                        "name": node_exc.name,
+                        "kind": node_exc.kind,
+                        "size_bytes": node_exc.size_bytes,
+                        "trashed": node_exc.trashed,
+                        "last_seen_at": node_exc.last_seen_at,
                     },
                 )
-                await session.execute(stmt)
-                total += len(rows)
+                await session.execute(node_stmt)
+
+                detail_rows = [_entry_to_detail_row(item) for item in batch]
+                detail_stmt = sqlite_insert(CloudFileDetail).values(detail_rows)
+                detail_exc = detail_stmt.excluded
+                detail_stmt = detail_stmt.on_conflict_do_update(
+                    index_elements=[CloudFileDetail.profile, CloudFileDetail.id],
+                    set_={
+                        "mime_type": detail_exc.mime_type,
+                        "hash": detail_exc.hash,
+                        "source_type": detail_exc.source_type,
+                        "source_platform": detail_exc.source_platform,
+                        "source_url": detail_exc.source_url,
+                        "original_share_id": detail_exc.original_share_id,
+                        "source_task_id": detail_exc.source_task_id,
+                        "duration_sec": detail_exc.duration_sec,
+                        "width": detail_exc.width,
+                        "height": detail_exc.height,
+                        "starred": detail_exc.starred,
+                        "cloud_created_at": detail_exc.cloud_created_at,
+                        "cloud_modified_at": detail_exc.cloud_modified_at,
+                        "raw_data": detail_exc.raw_data,
+                        "detail_synced_at": detail_exc.detail_synced_at,
+                    },
+                )
+                await session.execute(detail_stmt)
+                total += len(batch)
             await session.commit()
         return total
 
@@ -123,11 +171,11 @@ class CatalogRepository:
         """将指定路径前缀下本次未扫描到的活跃记录标记为 trashed."""
         normalized_root = _normalize_root(root_path)
         stmt = (
-            update(CloudFile)
+            update(CloudNode)
             .where(
-                CloudFile.profile == profile,
-                CloudFile.trashed.is_(False),
-                CloudFile.last_seen_at < seen_before,
+                CloudNode.profile == profile,
+                CloudNode.trashed.is_(False),
+                CloudNode.last_seen_at < seen_before,
             )
             .values(trashed=True)
         )
@@ -135,8 +183,8 @@ class CatalogRepository:
             escaped = _escape_like(normalized_root)
             stmt = stmt.where(
                 or_(
-                    CloudFile.path == normalized_root,
-                    CloudFile.path.like(f"{escaped}/%", escape="\\"),
+                    CloudNode.path == normalized_root,
+                    CloudNode.path.like(f"{escaped}/%", escape="\\"),
                 )
             )
         async with self._session_factory() as session:
@@ -146,22 +194,39 @@ class CatalogRepository:
                 return max(0, result.rowcount)
             return 0
 
-    async def get_file(self, file_id: str, *, profile: str = "default") -> CloudFile | None:
-        """按主键查询单条记录."""
-        async with self._session_factory() as session:
-            return await session.get(CloudFile, (profile, file_id))
-
-    async def get_by_path(self, path: str, *, profile: str = "default") -> CloudFile | None:
-        """按完整云端路径查询本地索引记录（优先返回未移除的记录）."""
-        normalized = _normalize_root(path)
+    async def get_file(self, file_id: str, *, profile: str = "default") -> CatalogRecord | None:
+        """按主键联表查询单条完整记录."""
         stmt = (
-            select(CloudFile)
-            .where(CloudFile.profile == profile, CloudFile.path == normalized)
-            .order_by(CloudFile.trashed.asc(), CloudFile.last_seen_at.desc())
+            select(CloudNode, CloudFileDetail)
+            .outerjoin(
+                CloudFileDetail,
+                (CloudNode.profile == CloudFileDetail.profile)
+                & (CloudNode.id == CloudFileDetail.id),
+            )
+            .where(CloudNode.profile == profile, CloudNode.id == file_id)
             .limit(1)
         )
         async with self._session_factory() as session:
-            return await session.scalar(stmt)
+            row = (await session.execute(stmt)).first()
+        return _pair_to_record(row[0], row[1]) if row is not None else None
+
+    async def get_by_path(self, path: str, *, profile: str = "default") -> CatalogRecord | None:
+        """按完整云端路径联表查询本地索引记录（优先返回未移除的记录）."""
+        normalized = _normalize_root(path)
+        stmt = (
+            select(CloudNode, CloudFileDetail)
+            .outerjoin(
+                CloudFileDetail,
+                (CloudNode.profile == CloudFileDetail.profile)
+                & (CloudNode.id == CloudFileDetail.id),
+            )
+            .where(CloudNode.profile == profile, CloudNode.path == normalized)
+            .order_by(CloudNode.trashed.asc(), CloudNode.last_seen_at.desc())
+            .limit(1)
+        )
+        async with self._session_factory() as session:
+            row = (await session.execute(stmt)).first()
+        return _pair_to_record(row[0], row[1]) if row is not None else None
 
     async def list_tree_rows(
         self,
@@ -170,22 +235,22 @@ class CatalogRepository:
         root_path: str = "/",
         include_trashed: bool = False,
     ) -> list[CatalogTreeRow]:
-        """投影查询树节点所需轻量字段（跳过 raw_data）."""
+        """投影查询树节点所需轻量字段（仅查窄表，跳过宽表与 raw_data）."""
         normalized_root = _normalize_root(root_path)
         stmt = select(
-            CloudFile.id,
-            CloudFile.parent_id,
-            CloudFile.path,
-            CloudFile.name,
-            CloudFile.kind,
-            CloudFile.size_bytes,
-        ).where(CloudFile.profile == profile)
+            CloudNode.id,
+            CloudNode.parent_id,
+            CloudNode.path,
+            CloudNode.name,
+            CloudNode.kind,
+            CloudNode.size_bytes,
+        ).where(CloudNode.profile == profile)
         if not include_trashed:
-            stmt = stmt.where(CloudFile.trashed.is_(False))
+            stmt = stmt.where(CloudNode.trashed.is_(False))
         if normalized_root != "/":
             escaped = _escape_like(normalized_root)
-            stmt = stmt.where(CloudFile.path.like(f"{escaped}/%", escape="\\"))
-        stmt = stmt.order_by(CloudFile.path)
+            stmt = stmt.where(CloudNode.path.like(f"{escaped}/%", escape="\\"))
+        stmt = stmt.order_by(CloudNode.path)
         async with self._session_factory() as session:
             rows = (await session.execute(stmt)).all()
         return [
@@ -206,30 +271,41 @@ class CatalogRepository:
         *,
         profile: str = "default",
         kind: Literal["file", "folder"] | None = None,
+        source_type: str | None = None,
         include_trashed: bool = False,
         limit: int = 50,
-    ) -> list[CloudFile]:
+    ) -> list[CatalogRecord]:
         """按关键字模糊搜索名称、路径或来源链接."""
         keyword = query.strip()
         if not keyword:
             raise ValueError("搜索关键词不能为空")
         pattern = f"%{_escape_like(keyword)}%"
-        stmt = select(CloudFile).where(
-            CloudFile.profile == profile,
-            or_(
-                CloudFile.name.ilike(pattern, escape="\\"),
-                CloudFile.path.ilike(pattern, escape="\\"),
-                CloudFile.source_url.ilike(pattern, escape="\\"),
-            ),
+        stmt = (
+            select(CloudNode, CloudFileDetail)
+            .outerjoin(
+                CloudFileDetail,
+                (CloudNode.profile == CloudFileDetail.profile)
+                & (CloudNode.id == CloudFileDetail.id),
+            )
+            .where(
+                CloudNode.profile == profile,
+                or_(
+                    CloudNode.name.ilike(pattern, escape="\\"),
+                    CloudNode.path.ilike(pattern, escape="\\"),
+                    CloudFileDetail.source_url.ilike(pattern, escape="\\"),
+                ),
+            )
         )
         if not include_trashed:
-            stmt = stmt.where(CloudFile.trashed.is_(False))
+            stmt = stmt.where(CloudNode.trashed.is_(False))
         if kind is not None:
-            stmt = stmt.where(CloudFile.kind == kind)
-        stmt = stmt.order_by(CloudFile.path).limit(max(1, limit))
+            stmt = stmt.where(CloudNode.kind == kind)
+        if source_type is not None:
+            stmt = stmt.where(CloudFileDetail.source_type == source_type)
+        stmt = stmt.order_by(CloudNode.path).limit(max(1, limit))
         async with self._session_factory() as session:
-            result = await session.scalars(stmt)
-            return list(result)
+            rows = (await session.execute(stmt)).all()
+        return [_pair_to_record(node, detail) for node, detail in rows]
 
     async def find_by_source_url(
         self,
@@ -237,36 +313,49 @@ class CatalogRepository:
         *,
         profile: str = "default",
         include_trashed: bool = False,
-    ) -> list[CloudFile]:
+    ) -> list[CatalogRecord]:
         """按来源链接精确查找已保存的文件."""
         target = url.strip()
         if not target:
             raise ValueError("来源链接不能为空")
-        stmt = select(CloudFile).where(
-            CloudFile.profile == profile,
-            CloudFile.source_url == target,
+        stmt = (
+            select(CloudNode, CloudFileDetail)
+            .join(
+                CloudFileDetail,
+                (CloudNode.profile == CloudFileDetail.profile)
+                & (CloudNode.id == CloudFileDetail.id),
+            )
+            .where(
+                CloudNode.profile == profile,
+                CloudFileDetail.source_url == target,
+            )
         )
         if not include_trashed:
-            stmt = stmt.where(CloudFile.trashed.is_(False))
-        stmt = stmt.order_by(CloudFile.path)
+            stmt = stmt.where(CloudNode.trashed.is_(False))
+        stmt = stmt.order_by(CloudNode.path)
         async with self._session_factory() as session:
-            result = await session.scalars(stmt)
-            return list(result)
+            rows = (await session.execute(stmt)).all()
+        return [_pair_to_record(node, detail) for node, detail in rows]
 
     async def find_duplicates(
         self,
         *,
         by: Literal["hash", "source_url"] = "hash",
         profile: str = "default",
-    ) -> dict[str, list[CloudFile]]:
+    ) -> dict[str, list[CatalogRecord]]:
         """查找同一 hash 或 source_url 存在多份的非空文件组."""
-        column = CloudFile.hash if by == "hash" else CloudFile.source_url
+        column = CloudFileDetail.hash if by == "hash" else CloudFileDetail.source_url
         dup_keys_stmt = (
             select(column)
+            .join(
+                CloudNode,
+                (CloudNode.profile == CloudFileDetail.profile)
+                & (CloudNode.id == CloudFileDetail.id),
+            )
             .where(
-                CloudFile.profile == profile,
-                CloudFile.trashed.is_(False),
-                CloudFile.kind == "file",
+                CloudNode.profile == profile,
+                CloudNode.trashed.is_(False),
+                CloudNode.kind == "file",
                 column.is_not(None),
                 column != "",
             )
@@ -274,22 +363,27 @@ class CatalogRepository:
             .having(func.count() > 1)
         )
         stmt = (
-            select(CloudFile)
+            select(CloudNode, CloudFileDetail)
+            .join(
+                CloudFileDetail,
+                (CloudNode.profile == CloudFileDetail.profile)
+                & (CloudNode.id == CloudFileDetail.id),
+            )
             .where(
-                CloudFile.profile == profile,
-                CloudFile.trashed.is_(False),
-                CloudFile.kind == "file",
+                CloudNode.profile == profile,
+                CloudNode.trashed.is_(False),
+                CloudNode.kind == "file",
                 column.in_(dup_keys_stmt),
             )
-            .order_by(column, CloudFile.path)
+            .order_by(column, CloudNode.path)
         )
         async with self._session_factory() as session:
-            rows = list(await session.scalars(stmt))
-        grouped: dict[str, list[CloudFile]] = defaultdict(list)
-        for row in rows:
-            key = row.hash if by == "hash" else row.source_url
+            rows = (await session.execute(stmt)).all()
+        grouped: dict[str, list[CatalogRecord]] = defaultdict(list)
+        for node, detail in rows:
+            key = detail.hash if by == "hash" else detail.source_url
             if key:
-                grouped[key].append(row)
+                grouped[key].append(_pair_to_record(node, detail))
         return dict(grouped)
 
     async def get_stats(self, *, profile: str = "default") -> CatalogStats:
@@ -298,11 +392,11 @@ class CatalogRepository:
             files = int(
                 await session.scalar(
                     select(func.count())
-                    .select_from(CloudFile)
+                    .select_from(CloudNode)
                     .where(
-                        CloudFile.profile == profile,
-                        CloudFile.trashed.is_(False),
-                        CloudFile.kind == "file",
+                        CloudNode.profile == profile,
+                        CloudNode.trashed.is_(False),
+                        CloudNode.kind == "file",
                     )
                 )
                 or 0
@@ -310,11 +404,11 @@ class CatalogRepository:
             folders = int(
                 await session.scalar(
                     select(func.count())
-                    .select_from(CloudFile)
+                    .select_from(CloudNode)
                     .where(
-                        CloudFile.profile == profile,
-                        CloudFile.trashed.is_(False),
-                        CloudFile.kind == "folder",
+                        CloudNode.profile == profile,
+                        CloudNode.trashed.is_(False),
+                        CloudNode.kind == "folder",
                     )
                 )
                 or 0
@@ -322,24 +416,41 @@ class CatalogRepository:
             trashed = int(
                 await session.scalar(
                     select(func.count())
-                    .select_from(CloudFile)
+                    .select_from(CloudNode)
                     .where(
-                        CloudFile.profile == profile,
-                        CloudFile.trashed.is_(True),
+                        CloudNode.profile == profile,
+                        CloudNode.trashed.is_(True),
                     )
                 )
                 or 0
             )
             total_bytes = int(
                 await session.scalar(
-                    select(func.coalesce(func.sum(CloudFile.size_bytes), 0)).where(
-                        CloudFile.profile == profile,
-                        CloudFile.trashed.is_(False),
-                        CloudFile.kind == "file",
+                    select(func.coalesce(func.sum(CloudNode.size_bytes), 0)).where(
+                        CloudNode.profile == profile,
+                        CloudNode.trashed.is_(False),
+                        CloudNode.kind == "file",
                     )
                 )
                 or 0
             )
+            source_rows = (
+                await session.execute(
+                    select(CloudFileDetail.source_type, func.count())
+                    .join(
+                        CloudNode,
+                        (CloudNode.profile == CloudFileDetail.profile)
+                        & (CloudNode.id == CloudFileDetail.id),
+                    )
+                    .where(
+                        CloudNode.profile == profile,
+                        CloudNode.trashed.is_(False),
+                        CloudNode.kind == "file",
+                    )
+                    .group_by(CloudFileDetail.source_type)
+                )
+            ).all()
+            by_source_type = {str(src): int(cnt) for src, cnt in source_rows}
             last_sync = await session.scalar(
                 select(SyncRun)
                 .where(SyncRun.profile == profile, SyncRun.status == "succeeded")
@@ -352,6 +463,7 @@ class CatalogRepository:
             folders=folders,
             trashed=trashed,
             total_bytes=total_bytes,
+            by_source_type=by_source_type,
             last_sync=last_sync,
         )
 
@@ -402,7 +514,7 @@ class CatalogRepository:
             await session.commit()
 
 
-def _entry_to_row(entry: CatalogEntry) -> dict[str, Any]:
+def _entry_to_node_row(entry: CatalogEntry) -> dict[str, Any]:
     return {
         "profile": entry.profile,
         "id": entry.id,
@@ -411,20 +523,72 @@ def _entry_to_row(entry: CatalogEntry) -> dict[str, Any]:
         "name": entry.name,
         "kind": entry.kind,
         "size_bytes": entry.size_bytes,
+        "trashed": entry.trashed,
+        "last_seen_at": entry.last_seen_at,
+    }
+
+
+def _entry_to_detail_row(entry: CatalogEntry) -> dict[str, Any]:
+    return {
+        "profile": entry.profile,
+        "id": entry.id,
         "mime_type": entry.mime_type,
         "hash": entry.hash,
+        "source_type": entry.source_type,
+        "source_platform": entry.source_platform,
         "source_url": entry.source_url,
+        "original_share_id": entry.original_share_id,
         "source_task_id": entry.source_task_id,
         "duration_sec": entry.duration_sec,
         "width": entry.width,
         "height": entry.height,
         "starred": entry.starred,
-        "trashed": entry.trashed,
         "cloud_created_at": entry.cloud_created_at,
         "cloud_modified_at": entry.cloud_modified_at,
         "raw_data": entry.raw_data,
-        "last_seen_at": entry.last_seen_at,
+        "detail_synced_at": entry.last_seen_at,
     }
+
+
+def _pair_to_record(node: CloudNode, detail: CloudFileDetail | None) -> CatalogRecord:
+    if detail is None:
+        return CatalogRecord(
+            profile=node.profile,
+            id=node.id,
+            parent_id=node.parent_id,
+            path=node.path,
+            name=node.name,
+            kind=node.kind,
+            size_bytes=node.size_bytes,
+            trashed=node.trashed,
+            last_seen_at=node.last_seen_at,
+        )
+    return CatalogRecord(
+        profile=node.profile,
+        id=node.id,
+        parent_id=node.parent_id,
+        path=node.path,
+        name=node.name,
+        kind=node.kind,
+        size_bytes=node.size_bytes,
+        trashed=node.trashed,
+        last_seen_at=node.last_seen_at,
+        mime_type=detail.mime_type,
+        hash=detail.hash,
+        source_type=detail.source_type,
+        source_platform=detail.source_platform,
+        source_url=detail.source_url,
+        original_share_id=detail.original_share_id,
+        source_task_id=detail.source_task_id,
+        duration_sec=detail.duration_sec,
+        width=detail.width,
+        height=detail.height,
+        starred=detail.starred,
+        cloud_created_at=detail.cloud_created_at,
+        cloud_modified_at=detail.cloud_modified_at,
+        raw_data=detail.raw_data,
+        detail_synced_at=detail.detail_synced_at,
+    )
 
 
 def _normalize_root(root_path: str) -> str:

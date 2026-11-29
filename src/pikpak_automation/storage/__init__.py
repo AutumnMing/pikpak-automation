@@ -1,6 +1,12 @@
 """数据持久层."""
 
-from .catalog_repository import CatalogEntry, CatalogRepository, CatalogStats, CatalogTreeRow
+from .catalog_repository import (
+    CatalogEntry,
+    CatalogRecord,
+    CatalogRepository,
+    CatalogStats,
+    CatalogTreeRow,
+)
 from .database import Database
 from .models import Base, CloudFile, CloudFileDetail, CloudNode, Job, Schedule, SyncRun, utcnow
 from .repository import JobRepository
@@ -8,6 +14,7 @@ from .repository import JobRepository
 __all__ = [
     "Base",
     "CatalogEntry",
+    "CatalogRecord",
     "CatalogRepository",
     "CatalogStats",
     "CatalogTreeRow",
