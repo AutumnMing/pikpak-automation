@@ -11,7 +11,7 @@ import typer
 
 from ...services.catalog_service import CatalogService, CatalogSyncResult, CatalogTreeNode
 from ...services.file_service import format_bytes
-from ...storage.models import CloudFile
+from ...storage.catalog_repository import CatalogRecord
 from .. import common
 
 catalog_app = typer.Typer(
@@ -28,6 +28,10 @@ def catalog_sync(
         int,
         typer.Option("--page-size", min=10, max=1000, help="每次拉取条数"),
     ] = 500,
+    delay: Annotated[
+        float,
+        typer.Option("--delay", min=0.0, help="翻页与目录切换间隔秒数（限流保护）"),
+    ] = 0.0,
     json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
 ) -> None:
     """将云端文件元数据同步到本地 SQLite 数据库。"""
@@ -43,6 +47,7 @@ def catalog_sync(
                     target,
                     profile=profile,
                     page_size=page_size,
+                    delay_seconds=delay,
                 )
 
         result = asyncio.run(_run())
@@ -63,6 +68,10 @@ def catalog_search(
         Literal["file", "folder"] | None,
         typer.Option("--type", help="只看 file 或 folder"),
     ] = None,
+    source_type: Annotated[
+        Literal["url", "magnet", "share", "upload"] | None,
+        typer.Option("--source-type", help="按来源过滤：url / magnet / share / upload"),
+    ] = None,
     include_trashed: Annotated[
         bool,
         typer.Option("--trashed", help="包含已标记移除的记录"),
@@ -75,12 +84,13 @@ def catalog_search(
         settings = common.get_settings()
         profile = common.get_active_profile() or "default"
 
-        async def _run() -> list[CloudFile]:
+        async def _run() -> list[CatalogRecord]:
             async with common.catalog_repository(settings) as repo:
                 return await CatalogService(repo).search(
                     query,
                     profile=profile,
                     kind=kind,
+                    source_type=source_type,
                     include_trashed=include_trashed,
                     limit=limit,
                 )
@@ -118,7 +128,7 @@ def catalog_check_url(
         settings = common.get_settings()
         profile = common.get_active_profile() or "default"
 
-        async def _run() -> list[CloudFile]:
+        async def _run() -> list[CatalogRecord]:
             async with common.catalog_repository(settings) as repo:
                 return await CatalogService(repo).check_url(
                     url,
@@ -160,7 +170,7 @@ def catalog_dupes(
         settings = common.get_settings()
         profile = common.get_active_profile() or "default"
 
-        async def _run() -> dict[str, list[CloudFile]]:
+        async def _run() -> dict[str, list[CatalogRecord]]:
             async with common.catalog_repository(settings) as repo:
                 return await CatalogService(repo).find_duplicates(by=by, profile=profile)
 
@@ -218,6 +228,7 @@ def catalog_stats(
                         "folders": stats.folders,
                         "trashed": stats.trashed,
                         "total_bytes": stats.total_bytes,
+                        "by_source_type": stats.by_source_type,
                         "last_sync": last_sync_data,
                     },
                     ensure_ascii=False,
@@ -229,6 +240,9 @@ def catalog_stats(
         typer.echo(f"Profile：{stats.profile}")
         typer.echo(f"活跃文件：{stats.files} 个，目录：{stats.folders} 个")
         typer.echo(f"总大小：{format_bytes(stats.total_bytes)} ({stats.total_bytes} B)")
+        if stats.by_source_type:
+            breakdown = ", ".join(f"{k}:{v}" for k, v in sorted(stats.by_source_type.items()))
+            typer.echo(f"来源分布：{breakdown}")
         typer.echo(f"已标记移除：{stats.trashed} 项")
         if stats.last_sync and stats.last_sync.finished_at:
             typer.echo(
@@ -252,7 +266,7 @@ def catalog_show(
         settings = common.get_settings()
         profile = common.get_active_profile() or "default"
 
-        async def _run() -> CloudFile | None:
+        async def _run() -> CatalogRecord | None:
             async with common.catalog_repository(settings) as repo:
                 return await CatalogService(repo).get_entry(target, profile=profile)
 
@@ -273,6 +287,11 @@ def catalog_show(
         typer.echo(f"大小：{format_bytes(item.size_bytes)} ({item.size_bytes} B)")
         if item.hash:
             typer.echo(f"哈希：{item.hash}")
+        typer.echo(f"来源类型：{item.source_type}")
+        if item.source_platform:
+            typer.echo(f"来源平台：{item.source_platform}")
+        if item.original_share_id:
+            typer.echo(f"原分享 ID：{item.original_share_id}")
         if item.source_url:
             typer.echo(f"来源链接：{item.source_url}")
         if item.duration_sec is not None:
@@ -344,7 +363,7 @@ def _print_catalog_tree(nodes: list[CatalogTreeNode], prefix: str = "") -> None:
             _print_catalog_tree(node.children, child_prefix)
 
 
-def _serialize_file(item: CloudFile) -> dict[str, Any]:
+def _serialize_file(item: CatalogRecord) -> dict[str, Any]:
     return {
         "profile": item.profile,
         "id": item.id,
@@ -354,7 +373,10 @@ def _serialize_file(item: CloudFile) -> dict[str, Any]:
         "kind": item.kind,
         "size_bytes": item.size_bytes,
         "hash": item.hash,
+        "source_type": item.source_type,
+        "source_platform": item.source_platform,
         "source_url": item.source_url,
+        "original_share_id": item.original_share_id,
         "duration_sec": item.duration_sec,
         "width": item.width,
         "height": item.height,
