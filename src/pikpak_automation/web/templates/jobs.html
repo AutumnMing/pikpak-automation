@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}任务中心 - PikPak 本机控制台{% endblock %}
+
+{% block content %}
+<section>
+  <h2>任务中心</h2>
+
+  <div class="toolbar-group" style="margin-bottom: 1rem;">
+    {% for tab in status_tabs %}
+    <a href="/jobs{% if tab.value %}?status={{ tab.value }}{% endif %}"
+       role="button"
+       class="{% if current_status == tab.value %}{% else %}outline secondary{% endif %}">
+      {{ tab.label }}
+    </a>
+    {% endfor %}
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>类型</th>
+        <th>状态</th>
+        <th>进度</th>
+        <th>创建时间</th>
+        <th>错误</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody id="job-rows-body"
+           hx-get="/ui/jobs?status={{ current_status }}"
+           hx-trigger="every 2s"
+           hx-swap="innerHTML">
+      {% include "partials/job_rows.html" %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

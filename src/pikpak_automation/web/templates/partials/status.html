@@ -1,0 +1,6 @@
+<span>Profile: <code>{{ profile or "default" }}</code></span>
+{% if logged_in %}
+<span class="badge badge-ok">已登录</span>
+{% else %}
+<span class="badge badge-err">未登录（请先在终端执行 <code>pk login</code>）</span>
+{% endif %}

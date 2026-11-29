@@ -73,6 +73,122 @@ def register(app: typer.Typer) -> None:
     """注册运行时命令到根 Typer 应用."""
     app.command()(worker)
     app.command()(api)
+    app.command()(serve)
+
+
+def serve(
+    port: Annotated[
+        int,
+        typer.Option("--port", help="监听端口, 默认 8765"),
+    ] = 8765,
+    no_browser: Annotated[
+        bool,
+        typer.Option("--no-browser", help="不自动打开浏览器"),
+    ] = False,
+    workers: Annotated[
+        int | None,
+        typer.Option("--workers", help="内嵌 Worker 数量"),
+    ] = None,
+    no_worker: Annotated[
+        bool,
+        typer.Option("--no-worker", help="仅启动 Web UI, 不启动内嵌 Worker"),
+    ] = False,
+) -> None:
+    """启动本机 Web UI、内嵌 Worker 与 Cron 调度。"""
+    import socket
+
+    with common.command_errors():
+        settings = common.get_settings()
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            if sock.connect_ex(("127.0.0.1", port)) == 0:
+                typer.secho(
+                    f"端口 {port} 已被占用，请使用 --port 指定其他端口",
+                    fg=typer.colors.RED,
+                    err=True,
+                )
+                raise typer.Exit(code=1)
+        try:
+            asyncio.run(
+                _serve(
+                    settings,
+                    port=port,
+                    workers=workers if workers is not None else settings.worker_concurrency,
+                    open_browser=not no_browser,
+                    run_worker=not no_worker,
+                )
+            )
+        except OSError as exc:
+            typer.secho(
+                f"无法在 127.0.0.1:{port} 启动 Web UI（端口可能已被占用）: {exc}",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=1) from None
+        except KeyboardInterrupt:
+            typer.secho("Web UI 已停止", fg=typer.colors.YELLOW, err=True)
+            raise typer.Exit(code=130) from None
+
+
+async def _serve(
+    settings: Settings,
+    *,
+    port: int,
+    workers: int,
+    open_browser: bool,
+    run_worker: bool,
+) -> None:
+    import webbrowser
+
+    import uvicorn
+
+    from ...api import create_app
+
+    config = uvicorn.Config(
+        create_app(settings, enable_web=True),
+        host="127.0.0.1",
+        port=port,
+        log_config=None,
+    )
+    server = uvicorn.Server(config)
+    tasks: list[asyncio.Task[object]] = [asyncio.create_task(server.serve())]
+    if run_worker:
+        tasks.append(asyncio.create_task(_run_worker(settings, workers, False, 1.0)))
+
+    async def _open_browser_when_ready() -> None:
+        while not server.started:
+            if server.should_exit:
+                return
+            await asyncio.sleep(0.05)
+        webbrowser.open(f"http://127.0.0.1:{port}")
+
+    browser_task: asyncio.Task[None] | None = None
+    if open_browser:
+        browser_task = asyncio.create_task(_open_browser_when_ready())
+
+    typer.secho(
+        f"Web UI 已启动: http://127.0.0.1:{port}  (Ctrl+C 停止)",
+        fg=typer.colors.GREEN,
+    )
+    try:
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        server.should_exit = True
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        for task in done:
+            exc = task.exception()
+            if exc is not None:
+                raise exc
+    except BaseException:
+        server.should_exit = True
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    finally:
+        if browser_task is not None and not browser_task.done():
+            browser_task.cancel()
+            await asyncio.gather(browser_task, return_exceptions=True)
 
 
 async def _run_worker(

@@ -417,3 +417,17 @@ python -m venv /tmp/pkg-check && /tmp/pkg-check/bin/pip install dist/*.whl && /t
 - 本地索引库计划（P5）：[docs/p5-task-plan.md](docs/p5-task-plan.md)
 - 官方 CLI 完整用法：[docs/pikpak-cli-reference.md](docs/pikpak-cli-reference.md)
 - 架构设计：[ARCHITECTURE.md](ARCHITECTURE.md)
+
+
+## Web UI（本机控制台）
+
+通过 `pk serve` 可一键启动只在本机（`127.0.0.1:8765`）监听的 Web 控制台，并内嵌异步 Worker 与 Cron 调度：
+
+```bash
+pk serve
+# 仅启动 Web UI，不启动内嵌 Worker 且不自动打开浏览器：
+pk serve --port 8765 --no-browser --no-worker
+```
+
+- **文件浏览（`/`）**：逐层浏览云盘目录、面包屑导航、新建文件夹、重命名、批量删除、提交下载任务及填写本机路径提交上传任务。
+- **任务中心（`/jobs`）**：按状态筛选任务，每 2 秒自动轮询进度，支持取消未结束的任务。

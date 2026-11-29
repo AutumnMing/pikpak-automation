@@ -475,3 +475,10 @@ running -> pending    (Worker 重启, recover_running)
 - [核心层](src/pikpak_automation/core/)
 - [CLI 入口](src/pikpak_automation/cli/main.py)
 - [HTTP API](src/pikpak_automation/api/)
+
+
+### Web UI 层（`src/pikpak_automation/web/`）
+
+- 与 `cli/`、`api/` 平级，均依赖 `services/` 与 `storage/`。
+- 基于 FastAPI + Jinja2 + HTMX + Pico.css，静态资源与模板随包分发，无前端构建步骤。
+- 通过 `LocalOnlyMiddleware` 强制校验本机 `Host`（`127.0.0.1` / `localhost` / `[::1]`）及写请求的同源 `Origin`/`Referer`。

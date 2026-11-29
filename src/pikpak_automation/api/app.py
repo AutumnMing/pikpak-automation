@@ -16,7 +16,7 @@ from .routes import router
 from .schemas import HealthResult
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, enable_web: bool = False) -> FastAPI:
     """构建 API 应用, 任务数据库随 lifespan 初始化与释放."""
     resolved = settings or get_settings()
 
@@ -46,4 +46,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(router)
     app.include_router(catalog_router)
+    if enable_web:
+        from ..web import mount_web
+
+        mount_web(app)
     return app

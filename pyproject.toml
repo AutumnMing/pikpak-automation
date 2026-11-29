@@ -22,6 +22,8 @@ dependencies = [
     "httpx>=0.28.1",
     "pyyaml==6.0.3",
     "python-dotenv==1.2.4",
+    "jinja2==3.1.6",
+    "python-multipart==0.0.34",
     "pywinpty>=2.0; sys_platform == 'win32'",
 ]
 
@@ -40,6 +42,9 @@ pikpak-automation = "pikpak_automation.cli.main:run"
 
 [tool.setuptools]
 include-package-data = false
+
+[tool.setuptools.package-data]
+"pikpak_automation.web" = ["templates/**/*", "static/*"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,0 +1,32 @@
+{% for job in jobs %}
+<tr id="job-row-{{ job.id }}">
+  <td><code>{{ job.id[:8] }}</code></td>
+  <td>{{ job.kind }}</td>
+  <td><span class="badge badge-{{ job.status }}">{{ job.status }}</span></td>
+  <td>
+    <progress value="{{ job.progress_pct }}" max="100"></progress>
+    <small>{{ job.progress_pct }}%{% if job.message %} · {{ job.message }}{% endif %}</small>
+  </td>
+  <td>{{ job.created_text }}</td>
+  <td>
+    {% if job.error %}
+    <span title="{{ job.error }}">⚠️ 查看错误</span>
+    {% else %}
+    -
+    {% endif %}
+  </td>
+  <td class="table-actions">
+    {% if not job.is_terminal %}
+    <button type="button"
+            class="outline contrast"
+            hx-post="/ui/jobs/{{ job.id }}/cancel"
+            hx-target="#job-row-{{ job.id }}"
+            hx-swap="outerHTML">取消</button>
+    {% endif %}
+  </td>
+</tr>
+{% else %}
+<tr>
+  <td colspan="7">暂无任务。</td>
+</tr>
+{% endfor %}

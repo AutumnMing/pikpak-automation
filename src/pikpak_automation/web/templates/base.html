@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}PikPak 本机控制台{% endblock %}</title>
+  <link rel="stylesheet" href="/static/pico.min.css" />
+  <link rel="stylesheet" href="/static/app.css" />
+  <script src="/static/htmx.min.js"></script>
+</head>
+<body>
+  <main class="container">
+    <header class="topbar">
+      <nav class="topbar-nav" aria-label="主导航">
+        <strong>PikPak 控制台</strong>
+        <a href="/" class="{% if active_page == 'files' %}active{% endif %}">文件浏览</a>
+        <a href="/jobs" class="{% if active_page == 'jobs' %}active{% endif %}">任务中心</a>
+      </nav>
+      <div class="topbar-status" hx-get="/ui/status" hx-trigger="load" hx-swap="innerHTML">
+        <span>Profile: <code>{{ profile or "default" }}</code></span>
+      </div>
+    </header>
+
+    {% if auth_warning %}
+    <div class="auth-banner" role="alert">
+      {{ auth_warning }}
+    </div>
+    {% endif %}
+
+    {% block content %}{% endblock %}
+  </main>
+
+  <div id="toast" aria-live="polite"></div>
+</body>
+</html>

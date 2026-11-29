@@ -1,0 +1,15 @@
+<nav class="breadcrumbs" aria-label="目录导航">
+  <a href="/?id="
+     hx-get="/ui/files?id="
+     hx-target="#file-browser-area"
+     hx-swap="innerHTML"
+     hx-push-url="/?id=">根目录</a>
+  {% for crumb in breadcrumbs %}
+  <span>/</span>
+  <a href="/?id={{ crumb.id }}"
+     hx-get="/ui/files?id={{ crumb.id }}"
+     hx-target="#file-browser-area"
+     hx-swap="innerHTML"
+     hx-push-url="/?id={{ crumb.id }}">{{ crumb.name }}</a>
+  {% endfor %}
+</nav>

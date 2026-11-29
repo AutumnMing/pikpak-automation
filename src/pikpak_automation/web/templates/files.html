@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+
+{% block title %}文件浏览 - PikPak 本机控制台{% endblock %}
+
+{% block content %}
+<section>
+  <h2>文件浏览</h2>
+  <div id="file-browser-area">
+    {% include "partials/file_table.html" %}
+  </div>
+</section>
+{% endblock %}
