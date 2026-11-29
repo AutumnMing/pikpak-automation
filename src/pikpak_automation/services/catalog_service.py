@@ -16,11 +16,12 @@ from ..adapters.pikpak.client import PikPakClient
 from ..adapters.pikpak.models import FilePage, PikPakFile
 from ..storage.catalog_repository import (
     CatalogEntry,
+    CatalogRecord,
     CatalogRepository,
     CatalogStats,
     CatalogTreeRow,
 )
-from ..storage.models import CloudFile, utcnow
+from ..storage.models import utcnow
 from .file_service import FileService, parse_size_bytes
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,7 @@ class CatalogService:
         *,
         profile: str | None = None,
         page_size: int = 500,
+        delay_seconds: float = 0.0,
         on_progress: CatalogProgressCallback | None = None,
         cancel_check: CatalogCancelCheck | None = None,
     ) -> CatalogSyncResult:
@@ -144,6 +146,11 @@ class CatalogService:
                     if not page.next_page_token:
                         break
                     token = page.next_page_token
+                    if delay_seconds > 0:
+                        await asyncio.sleep(delay_seconds)
+
+                if delay_seconds > 0 and queue:
+                    await asyncio.sleep(delay_seconds)
 
             marked_trashed = 0
             if can_prune:
@@ -185,14 +192,16 @@ class CatalogService:
         *,
         profile: str | None = None,
         kind: Literal["file", "folder"] | None = None,
+        source_type: str | None = None,
         include_trashed: bool = False,
         limit: int = 50,
-    ) -> list[CloudFile]:
+    ) -> list[CatalogRecord]:
         """在本地索引库中按关键字模糊检索."""
         return await self._repo.search(
             query,
             profile=profile or "default",
             kind=kind,
+            source_type=source_type,
             include_trashed=include_trashed,
             limit=limit,
         )
@@ -203,7 +212,7 @@ class CatalogService:
         *,
         profile: str | None = None,
         include_trashed: bool = False,
-    ) -> list[CloudFile]:
+    ) -> list[CatalogRecord]:
         """检查指定来源链接是否已保存在本地索引库中."""
         return await self._repo.find_by_source_url(
             url,
@@ -216,7 +225,7 @@ class CatalogService:
         *,
         by: Literal["hash", "source_url"] = "hash",
         profile: str | None = None,
-    ) -> dict[str, list[CloudFile]]:
+    ) -> dict[str, list[CatalogRecord]]:
         """查找本地索引库中存在重复的文件组."""
         return await self._repo.find_duplicates(
             by=by,
@@ -227,7 +236,7 @@ class CatalogService:
         """获取本地索引库统计概况."""
         return await self._repo.get_stats(profile=profile or "default")
 
-    async def get_entry(self, target: str, *, profile: str | None = None) -> CloudFile | None:
+    async def get_entry(self, target: str, *, profile: str | None = None) -> CatalogRecord | None:
         """按 ID 或 /路径 从本地索引库查询单条记录."""
         effective_profile = profile or "default"
         stripped = target.strip()
@@ -320,18 +329,27 @@ def _to_catalog_entry(
         full_path = f"/{full_path}"
 
     params = raw.get("params")
+    source_platform: str | None = None
     source_url: str | None = None
+    original_share_id: str | None = None
     source_task_id: str | None = None
     duration_sec: int | None = None
     width: int | None = None
     height: int | None = None
     if isinstance(params, dict):
+        source_platform = _non_empty_str(params.get("platform"))
         source_url = _non_empty_str(params.get("url"))
+        original_share_id = _non_empty_str(params.get("original_share_id"))
         source_task_id = _non_empty_str(params.get("task_id"))
         duration_sec = _parse_int(params.get("duration"))
         width = _parse_int(params.get("width"))
         height = _parse_int(params.get("height"))
 
+    source_type = _classify_source(
+        source_platform=source_platform,
+        source_url=source_url,
+        original_share_id=original_share_id,
+    )
     size_bytes = 0 if kind == "folder" else _parse_size_bytes(item.size)
     created_raw = raw.get("created_time") or item.created
     modified_raw = raw.get("modified_time") or item.modified
@@ -346,7 +364,10 @@ def _to_catalog_entry(
         size_bytes=size_bytes,
         mime_type=item.mime_type,
         hash=_non_empty_str(item.hash),
+        source_type=source_type,
+        source_platform=source_platform,
         source_url=source_url,
+        original_share_id=original_share_id,
         source_task_id=source_task_id,
         duration_sec=duration_sec,
         width=width,
@@ -358,6 +379,21 @@ def _to_catalog_entry(
         raw_data=raw,
         last_seen_at=seen_at,
     )
+
+
+def _classify_source(
+    *,
+    source_platform: str | None,
+    source_url: str | None,
+    original_share_id: str | None,
+) -> str:
+    if source_url and source_url.lower().startswith("magnet:"):
+        return "magnet"
+    if source_platform == "Share" or original_share_id:
+        return "share"
+    if source_url:
+        return "url"
+    return "upload"
 
 
 def _normalize_kind(kind: str | None) -> str:
