@@ -33,6 +33,7 @@
 ---
 
 <a id="install"></a>
+
 ## 0. 安装与快速上手
 
 ### 安装方式
@@ -107,6 +108,7 @@ pikpak download <fileID>
 ---
 
 <a id="global"></a>
+
 ## 1. 全局约定
 
 ### 命令结构
@@ -127,7 +129,7 @@ pikpak <命令> <子命令> --help
 ### 全局参数
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-F, --format string` | 输出格式，显式值只接受 `json` 或 `yaml`；默认人类可读文本 |
 | `-v, --verbose` | 输出详细日志，便于排障 |
 | `-h, --help` | 显示帮助 |
@@ -183,7 +185,7 @@ Error: Failed to get file info
 退出码：
 
 | 退出码 | 含义 |
-|---|---|
+| --- | --- |
 | `0` | 成功 |
 | `1` | 命令或运行时失败 |
 | `2` | 参数错误（未知参数、参数数量不对等） |
@@ -195,7 +197,7 @@ Error: Failed to get file info
 默认目录为 `~/.pikpak`（Windows 为 `C:\Users\<用户名>\.pikpak`）：
 
 | 文件 | 用途 |
-|---|---|
+| --- | --- |
 | `.credentials.json` | OAuth 登录凭证 |
 | `.pat.json` | `auth token` 保存的 Personal Access Token |
 | `.device.json` | 稳定的设备 ID（`X-Device-Id`） |
@@ -208,7 +210,7 @@ Error: Failed to get file info
 ### 完整命令地图
 
 | 分类 | 命令 |
-|---|---|
+| --- | --- |
 | 认证 | `auth login`、`auth logout`、`auth register`、`auth status`、`auth token` |
 | 浏览 | `ls`、`get` |
 | 文件操作 | `mkdir`、`cp`、`mv`、`rename`、`rm`、`star`、`unstar` |
@@ -223,6 +225,7 @@ Error: Failed to get file info
 ---
 
 <a id="auth"></a>
+
 ## 2. 认证与账号（auth）
 
 > 密码登录已不再支持。当前只支持浏览器 OAuth、设备码（Device Flow）和 Personal Access Token。
@@ -236,7 +239,7 @@ pikpak auth login -m device
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-m, --method string` | 登录方式：`browser` 或 `device`；不指定时自动检测 |
 | `--no-launch-browser` | 不自动打开浏览器，只打印授权 URL |
 | `-l, --label string` | 会话标签，默认 `主机名 · 父进程名` |
@@ -291,7 +294,7 @@ pikpak auth login --continue <device_code> -F json
 **支持的权限范围（`--scope`）**
 
 | 范围 | 含义 |
-|---|---|
+| --- | --- |
 | `files:read` | 读取文件 |
 | `files:write` | 写入文件 |
 | `files:manage` | 管理文件 |
@@ -313,7 +316,7 @@ pikpak auth register -m device
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `--affiliate string` | 覆盖安装器记录的邀请码；传空值表示本次注册不使用邀请码 |
 | `-m, --method string` | 注册方式：`browser` 或 `device` |
 | `--no-launch-browser` | 不自动打开浏览器 |
@@ -337,7 +340,7 @@ pikpak auth status -F json
 `-F json` 主要字段：
 
 | 字段 | 说明 |
-|---|---|
+| --- | --- |
 | `logged_in` | 是否已登录 |
 | `user_id`、`name`、`email` | 账号信息 |
 | `status`、`created` | 账号状态与创建时间 |
@@ -380,6 +383,7 @@ pikpak auth logout
 ---
 
 <a id="browse"></a>
+
 ## 3. 文件浏览（ls / get）
 
 ### 3.1 列目录 `pikpak ls`
@@ -397,7 +401,7 @@ pikpak ls --raw              # 原始 API JSON
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | 位置参数 `[folderID]` | 要列出的目录 ID，空表示根目录 |
 | `-p, --parent string` | 目录 ID；与位置参数同时给出时位置参数优先 |
 | `-l, --limit int` | 每页数量，默认 100；小于 10 的值会被服务端按 10 处理 |
@@ -414,7 +418,7 @@ pikpak ls --raw              # 原始 API JSON
 `-F json` 字段：
 
 | 字段 | 说明 |
-|---|---|
+| --- | --- |
 | `id` | 文件或文件夹 ID |
 | `parent_id` | 父目录 ID |
 | `name` | 名称 |
@@ -438,14 +442,14 @@ pikpak get <fileID> --raw
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `--url-type string` | 附带 URL：`download`、`play` 或 `all` |
 | `--raw` | 返回原始 API JSON（固定 `usage=ALL`，`--url-type` 被忽略） |
 
 `-F json` 字段：
 
 | 字段 | 说明 |
-|---|---|
+| --- | --- |
 | `id`、`name` | ID 与名称 |
 | `type` | `file` 或 `folder`（注意不是 `kind`） |
 | `size` | 展示用大小 |
@@ -462,7 +466,7 @@ URL 只对文件返回；对文件夹使用 `--url-type` 只得到元数据。
 `--raw` 适合需要以下字段的场景：
 
 | 原始字段 | 含义 |
-|---|---|
+| --- | --- |
 | `params.duration` | 视频时长（秒，**字符串**） |
 | `params.width` / `params.height` | 分辨率（字符串） |
 | `params.url` | 来源：磁力链接或 HTTP 链接 |
@@ -508,6 +512,7 @@ pikpak ls --raw | jq -r '.files[] | select(.kind == "drive#folder") | .name'
 ---
 
 <a id="file-ops"></a>
+
 ## 4. 文件操作（mkdir / mv / cp / rename / rm / star / unstar）
 
 ### 4.1 创建文件夹 `pikpak mkdir`
@@ -567,6 +572,7 @@ pikpak unstar <fileID>
 ---
 
 <a id="upload"></a>
+
 ## 5. 上传（upload）
 
 ### 5.1 命令
@@ -579,7 +585,7 @@ pikpak upload <path> -w
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-p, --parent string` | 目标文件夹 ID，空表示根目录 |
 | `-n, --name string` | 远端名称，默认使用本地文件名 |
 | `-w, --watch` | 上传后等待 PikPak 处理完成 |
@@ -633,6 +639,7 @@ pikpak upload ./movie.mp4 --checkpoint ./ckpt
 ---
 
 <a id="download"></a>
+
 ## 6. 下载（download）
 
 ### 6.1 命令
@@ -645,7 +652,7 @@ pikpak download <fileID> --url-only
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-o, --output string` | 输出路径，**只能用于单个文件** |
 | `--parallel int` | 每个文件的连接数，1-8，默认 8；文件至少 16MB 才会分片 |
 | `--url-only` | 只打印下载直链，不下载 |
@@ -670,7 +677,7 @@ pikpak get <fileID> --url-type download
 选择建议：
 
 | 需求 | 命令 |
-|---|---|
+| --- | --- |
 | 批量获取直链 | `download --url-only` |
 | 单个文件的流媒体地址 | `play --url-only` |
 | 同时需要元数据和 URL | `get --url-type` |
@@ -680,6 +687,7 @@ pikpak get <fileID> --url-type download
 ---
 
 <a id="play"></a>
+
 ## 7. 播放（play）
 
 ```bash
@@ -690,7 +698,7 @@ pikpak play <fileID> --player "iina --pip"
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `--url-only` | 只打印播放 URL |
 | `--player string` | 指定播放器可执行文件；带参数时通过 shell 运行 |
 
@@ -703,6 +711,7 @@ pikpak play <fileID> --player "iina --pip"
 ---
 
 <a id="task"></a>
+
 ## 8. 云下载任务（task）
 
 ### 8.1 添加任务 `pikpak task add`
@@ -716,7 +725,7 @@ pikpak task add <url> -w
 别名：`pikpak task add-link <url>`
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-p, --parent string` | 目标文件夹 ID |
 | `-w, --watch` | 创建后立即监控任务进度 |
 
@@ -734,7 +743,7 @@ pikpak task ls --token <pageToken>
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-l, --limit int` | 每页数量，默认 20 |
 | `-s, --phase string` | 状态过滤，逗号分隔：`pending`、`running`、`error`、`complete` |
 | `-t, --type string` | 任务类型，默认 `offline` |
@@ -781,6 +790,7 @@ pikpak task watch <taskID>
 ---
 
 <a id="trash"></a>
+
 ## 9. 回收站（trash）
 
 ### 9.1 列出回收站 `pikpak trash ls`
@@ -791,7 +801,7 @@ pikpak trash ls -l 100 -t <pageToken>
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-l, --limit int` | 每页数量，默认 100 |
 | `-t, --token string` | 翻页令牌 |
 
@@ -827,6 +837,7 @@ pikpak trash restore <id1> <id2> <id3>
 ---
 
 <a id="share"></a>
+
 ## 10. 分享（share）
 
 ### 10.1 创建分享 `pikpak share create`
@@ -840,7 +851,7 @@ pikpak share create <fileID> -r 10
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-e, --expiration int` | 有效期天数，`-1` 表示永久，默认 `-1` |
 | `-p, --password string` | 自定义提取密码 |
 | `-P, --random-password` | 由服务端生成随机密码 |
@@ -850,7 +861,7 @@ pikpak share create <fileID> -r 10
 密码模式：
 
 | 写法 | 效果 |
-|---|---|
+| --- | --- |
 | 不写密码参数 | 公开分享，无密码 |
 | `-p <password>` | 自定义密码 |
 | `-P` | 服务端随机密码 |
@@ -867,7 +878,7 @@ pikpak share get <shareID> -l 50 --token <pageToken>
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-p, --password string` | 提取密码 |
 | `--parent string` | 浏览分享中的子目录 |
 | `-l, --limit int` | 每页数量，默认 100 |
@@ -885,7 +896,7 @@ pikpak share ls -l 20 --token <pageToken>
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-l, --limit int` | 每页数量，默认 20 |
 | `--token string` | 翻页令牌 |
 
@@ -901,7 +912,7 @@ pikpak share restore <shareID> -f "id1,id2"
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-p, --password string` | 提取密码 |
 | `--parent string` | 保存到自己的哪个目录 |
 | `-f, --file-ids string` | 只保存指定文件，逗号分隔；空表示全部 |
@@ -927,6 +938,7 @@ pikpak share history -l 20 --token <pageToken>
 ---
 
 <a id="diagnostics"></a>
+
 ## 11. 诊断日志与反馈（config / feedback）
 
 ### 11.1 查看设置 `pikpak config ls`
@@ -952,7 +964,7 @@ pikpak config log clean -y
 ```
 
 | 命令 | 说明 |
-|---|---|
+| --- | --- |
 | `config log on` | 开始记录，默认 2 小时 |
 | `config log on -d 30m` | 记录 30 分钟 |
 | `config log on -d 0` | 一直记录，直到手动关闭 |
@@ -978,7 +990,7 @@ pikpak feedback submit "问题依旧" --related 42
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `-t, --type string` | 问题类型，如 `ACCOUNT`、`VIP`、`DOWNLOAD`、`UPLOAD`、`OTHER`，默认 `OTHER` |
 | `-i, --image stringArray` | 附带图片，可重复；单张最大 20MB |
 | `--log` | 是否附带诊断日志，默认 `true` |
@@ -1007,7 +1019,7 @@ pikpak feedback log -l 50 --path
 ```
 
 | 命令 | 说明 |
-|---|---|
+| --- | --- |
 | `feedback ls` | 列出反馈会话，`Unread` 标记新的客服回复 |
 | `feedback get` | 查看完整对话，并把回复标记为已读 |
 | `feedback reply` | 追加消息；有图片时正文可省略 |
@@ -1026,6 +1038,7 @@ pikpak config log off
 ---
 
 <a id="mcp"></a>
+
 ## 12. MCP 服务（mcp）
 
 把 PikPak CLI 作为 MCP（Model Context Protocol）服务器暴露给外部 LLM 客户端。
@@ -1037,7 +1050,7 @@ pikpak mcp --stdio
 ```
 
 | 参数 | 说明 |
-|---|---|
+| --- | --- |
 | `--port int` | HTTP 模式监听端口，默认 8080 |
 | `--stdio` | 使用 stdio 传输，而不是 HTTP |
 
@@ -1049,6 +1062,7 @@ pikpak mcp --stdio
 ---
 
 <a id="skill"></a>
+
 ## 13. Agent Skill（skill）
 
 把官方 `pikpak-cli/SKILL.md` 安装到本机 AI 编码代理的技能目录，让代理知道如何驱动 CLI。
@@ -1071,7 +1085,7 @@ pikpak skill install --all              # 包含未安装的代理
 默认技能目录（Windows 示例，其他平台使用对应用户目录）：
 
 | 代理 | 目录 |
-|---|---|
+| --- | --- |
 | claude | `~/.claude/skills/pikpak-cli` |
 | codex | `~/.codex/skills/pikpak-cli` |
 | gemini | `~/.gemini/skills/pikpak-cli` |
@@ -1093,7 +1107,7 @@ pikpak skill ls claude
 状态含义：
 
 | 状态 | 含义 |
-|---|---|
+| --- | --- |
 | `installed` | 与官方发布文档一致 |
 | `outdated` | 由旧版本安装，需要更新 |
 | `modified` | 安装后被手动修改 |
@@ -1124,6 +1138,7 @@ pikpak skill uninstall claude --force
 ---
 
 <a id="system"></a>
+
 ## 14. 系统维护（version / update / completion）
 
 ### 14.1 版本 `pikpak version`
@@ -1194,10 +1209,11 @@ pikpak completion powershell | Out-String | Invoke-Expression
 ---
 
 <a id="env"></a>
+
 ## 附录 A：环境变量
 
 | 变量 | 说明 | 默认值 |
-|---|---|---|
+| --- | --- | --- |
 | `PIKPAK_DIR` | 凭证目录 | `~/.pikpak` |
 | `PIKPAK_CREDENTIALS` | OAuth 凭证文件完整路径 | `~/.pikpak/.credentials.json` |
 | `PIKPAK_TOKEN` | Personal Access Token；优先级最高 | 未设置 |
@@ -1212,10 +1228,11 @@ pikpak completion powershell | Out-String | Invoke-Expression
 ---
 
 <a id="errors"></a>
+
 ## 附录 B：常见错误码
 
 | 错误码 | 原因 | 处理建议 |
-|---|---|---|
+| --- | --- | --- |
 | `UNAUTHENTICATED` / `UNAUTHORIZED` / `TOKEN_EXPIRED` / `TOKEN_REFRESH_FAILED` | 未登录，或会话过期/被撤销；失效凭证会在下次命令时自动清除 | 重新执行 `pikpak auth login` |
 | `ACCESS_DENIED` | 授权被拒绝，或令牌缺少该资源权限 | 重新登录并确认权限范围 |
 | `FILE_NOT_FOUND` / `INVALID_FILE_ID` / `INVALID_PARENT_ID` | ID 错误 | 用 `pikpak ls` 核对 ID |
@@ -1234,6 +1251,7 @@ pikpak completion powershell | Out-String | Invoke-Expression
 ---
 
 <a id="workflows"></a>
+
 ## 附录 C：常用工作流
 
 ### 查找并播放视频
@@ -1310,10 +1328,11 @@ pikpak config log off
 ---
 
 <a id="unsupported"></a>
+
 ## 附录 D：不支持的功能
 
 | 不支持 | 替代方案 |
-|---|---|
+| --- | --- |
 | `pikpak search` | 服务端搜索 API 关闭，逐层使用 `pikpak ls` 查找 |
 | `pikpak url` | `download --url-only`、`play --url-only` 或 `get --url-type` |
 | 永久删除 / 清空回收站 / 全部恢复 | `rm` 移入回收站，`trash ls` 查 ID，`trash restore` 恢复 |
@@ -1324,6 +1343,7 @@ pikpak config log off
 ---
 
 <a id="project"></a>
+
 ## 附录 E：本项目内使用提示
 
 > 以下内容属于本项目 `pikpak-automation` 的约定，不是官方 CLI 的功能。
