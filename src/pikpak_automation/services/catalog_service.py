@@ -1,0 +1,410 @@
+"""云端文件本地索引采集与查询服务."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections import defaultdict, deque
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from ..adapters.pikpak.client import PikPakClient
+from ..adapters.pikpak.models import FilePage, PikPakFile
+from ..storage.catalog_repository import (
+    CatalogEntry,
+    CatalogRepository,
+    CatalogStats,
+    CatalogTreeRow,
+)
+from ..storage.models import CloudFile, utcnow
+from .file_service import FileService, parse_size_bytes
+
+logger = logging.getLogger(__name__)
+
+CatalogProgressCallback = Callable[[int, int, str], Awaitable[None] | None]
+CatalogCancelCheck = Callable[[], Awaitable[bool]]
+
+
+class CatalogSyncCancelled(RuntimeError):
+    """云端索引同步被取消."""
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogSyncResult:
+    """云端索引同步结果."""
+
+    run_id: str
+    profile: str
+    root_path: str
+    scanned_files: int
+    scanned_folders: int
+    marked_trashed: int
+
+
+class CatalogTreeNode(BaseModel):
+    """本地索引库组装的轻量嵌套树节点."""
+
+    id: str
+    parent_id: str
+    path: str
+    name: str
+    kind: str
+    size_bytes: int
+    children: list[CatalogTreeNode] = Field(default_factory=list)
+
+
+class CatalogService:
+    """封装云端目录全量/局部元数据采集与本地索引查询."""
+
+    def __init__(
+        self,
+        repository: CatalogRepository,
+        client: PikPakClient | None = None,
+    ) -> None:
+        self._repo = repository
+        self._client = client
+
+    async def sync(
+        self,
+        target: str = "",
+        *,
+        profile: str | None = None,
+        page_size: int = 500,
+        on_progress: CatalogProgressCallback | None = None,
+        cancel_check: CatalogCancelCheck | None = None,
+    ) -> CatalogSyncResult:
+        """通过 ls --raw 遍历云端目录树并幂等写入本地数据库."""
+        if self._client is None:
+            raise RuntimeError("CatalogService 未配置 PikPakClient，无法执行云端同步")
+
+        effective_profile = profile or "default"
+        root_id, root_path, can_prune = await asyncio.to_thread(
+            self._resolve_sync_root,
+            self._client,
+            target,
+        )
+        run = await self._repo.create_sync_run(
+            profile=effective_profile,
+            root_path=root_path,
+        )
+        seen_before = run.started_at
+        if seen_before.tzinfo is None:
+            seen_before = seen_before.replace(tzinfo=UTC)
+        scanned_files = 0
+        scanned_folders = 0
+
+        try:
+            queue: deque[tuple[str, str]] = deque([(root_id, root_path)])
+            while queue:
+                if cancel_check is not None and await cancel_check():
+                    raise CatalogSyncCancelled("索引同步已取消")
+
+                folder_id, folder_path = queue.popleft()
+                token: str | None = None
+                while True:
+                    if cancel_check is not None and await cancel_check():
+                        raise CatalogSyncCancelled("索引同步已取消")
+
+                    page: FilePage = await asyncio.to_thread(
+                        self._client.list_files,
+                        folder_id,
+                        limit=page_size,
+                        token=token,
+                        raw=True,
+                    )
+                    if page.files:
+                        now = utcnow()
+                        stamp = now if now >= seen_before else seen_before
+                        entries: list[CatalogEntry] = []
+                        for item in page.files:
+                            entry = _to_catalog_entry(
+                                item,
+                                profile=effective_profile,
+                                parent_id=folder_id,
+                                parent_path=folder_path,
+                                seen_at=stamp,
+                            )
+                            entries.append(entry)
+                            if entry.kind == "folder":
+                                scanned_folders += 1
+                                queue.append((entry.id, entry.path))
+                            else:
+                                scanned_files += 1
+                        await self._repo.upsert_files(entries)
+
+                    if on_progress is not None:
+                        maybe_coro = on_progress(scanned_files, scanned_folders, folder_path)
+                        if maybe_coro is not None:
+                            await maybe_coro
+
+                    if not page.next_page_token:
+                        break
+                    token = page.next_page_token
+
+            marked_trashed = 0
+            if can_prune:
+                marked_trashed = await self._repo.mark_missing_trashed(
+                    profile=effective_profile,
+                    root_path=root_path,
+                    seen_before=seen_before,
+                )
+
+            await self._repo.finish_sync_run(
+                run.id,
+                status="succeeded",
+                scanned_files=scanned_files,
+                scanned_folders=scanned_folders,
+                marked_trashed=marked_trashed,
+            )
+            return CatalogSyncResult(
+                run_id=run.id,
+                profile=effective_profile,
+                root_path=root_path,
+                scanned_files=scanned_files,
+                scanned_folders=scanned_folders,
+                marked_trashed=marked_trashed,
+            )
+        except Exception as exc:
+            await self._repo.finish_sync_run(
+                run.id,
+                status="failed",
+                scanned_files=scanned_files,
+                scanned_folders=scanned_folders,
+                marked_trashed=0,
+                error=str(exc),
+            )
+            raise
+
+    async def search(
+        self,
+        query: str,
+        *,
+        profile: str | None = None,
+        kind: Literal["file", "folder"] | None = None,
+        include_trashed: bool = False,
+        limit: int = 50,
+    ) -> list[CloudFile]:
+        """在本地索引库中按关键字模糊检索."""
+        return await self._repo.search(
+            query,
+            profile=profile or "default",
+            kind=kind,
+            include_trashed=include_trashed,
+            limit=limit,
+        )
+
+    async def check_url(
+        self,
+        url: str,
+        *,
+        profile: str | None = None,
+        include_trashed: bool = False,
+    ) -> list[CloudFile]:
+        """检查指定来源链接是否已保存在本地索引库中."""
+        return await self._repo.find_by_source_url(
+            url,
+            profile=profile or "default",
+            include_trashed=include_trashed,
+        )
+
+    async def find_duplicates(
+        self,
+        *,
+        by: Literal["hash", "source_url"] = "hash",
+        profile: str | None = None,
+    ) -> dict[str, list[CloudFile]]:
+        """查找本地索引库中存在重复的文件组."""
+        return await self._repo.find_duplicates(
+            by=by,
+            profile=profile or "default",
+        )
+
+    async def get_stats(self, *, profile: str | None = None) -> CatalogStats:
+        """获取本地索引库统计概况."""
+        return await self._repo.get_stats(profile=profile or "default")
+
+    async def get_entry(self, target: str, *, profile: str | None = None) -> CloudFile | None:
+        """按 ID 或 /路径 从本地索引库查询单条记录."""
+        effective_profile = profile or "default"
+        stripped = target.strip()
+        if not stripped:
+            raise ValueError("目标 ID 或路径不能为空")
+        if stripped.startswith("/"):
+            return await self._repo.get_by_path(stripped, profile=effective_profile)
+        return await self._repo.get_file(stripped, profile=effective_profile)
+
+    async def tree(
+        self,
+        target: str = "",
+        *,
+        profile: str | None = None,
+        max_depth: int | None = None,
+        include_trashed: bool = False,
+    ) -> list[CatalogTreeNode]:
+        """从本地索引库组装嵌套树形结构（跳过 raw_data，支持指定目录与最大深度）."""
+        if max_depth is not None and max_depth < 0:
+            raise ValueError("max_depth 不能小于 0")
+        effective_profile = profile or "default"
+        stripped = target.strip()
+        if not stripped or stripped == "/":
+            root_id = ""
+            root_path = "/"
+        else:
+            entry = await self.get_entry(stripped, profile=effective_profile)
+            if entry is None:
+                raise ValueError(f"本地索引库中未找到目录：{target}")
+            if entry.kind != "folder":
+                raise ValueError(f"目标不是文件夹：{target}")
+            root_id = entry.id
+            root_path = entry.path
+
+        rows = await self._repo.list_tree_rows(
+            profile=effective_profile,
+            root_path=root_path,
+            include_trashed=include_trashed,
+        )
+        by_parent: dict[str, list[CatalogTreeRow]] = defaultdict(list)
+        for row in rows:
+            by_parent[row.parent_id].append(row)
+
+        def _build(parent_id: str, depth: int) -> list[CatalogTreeNode]:
+            nodes: list[CatalogTreeNode] = []
+            for row in by_parent.get(parent_id, ()):
+                children: list[CatalogTreeNode] = []
+                if row.kind == "folder" and (max_depth is None or depth < max_depth):
+                    children = _build(row.id, depth + 1)
+                nodes.append(
+                    CatalogTreeNode(
+                        id=row.id,
+                        parent_id=row.parent_id,
+                        path=row.path,
+                        name=row.name,
+                        kind=row.kind,
+                        size_bytes=row.size_bytes,
+                        children=children,
+                    )
+                )
+            return nodes
+
+        return _build(root_id, 0)
+
+    @staticmethod
+    def _resolve_sync_root(client: PikPakClient, target: str) -> tuple[str, str, bool]:
+        stripped = target.strip()
+        if not stripped or stripped == "/":
+            return "", "/", True
+        if stripped.startswith("/"):
+            normalized = "/" + stripped.strip("/")
+            resolved_id = FileService(client).resolve_path(normalized, kind="folder")
+            return resolved_id, normalized, True
+        info = client.get_file(stripped)
+        return info.id, f"/{info.name}", False
+
+
+def _to_catalog_entry(
+    item: PikPakFile,
+    *,
+    profile: str,
+    parent_id: str,
+    parent_path: str,
+    seen_at: datetime,
+) -> CatalogEntry:
+    raw = item.model_dump(mode="json")
+    kind = _normalize_kind(item.kind)
+    full_path = f"{parent_path.rstrip('/')}/{item.name}"
+    if not full_path.startswith("/"):
+        full_path = f"/{full_path}"
+
+    params = raw.get("params")
+    source_url: str | None = None
+    source_task_id: str | None = None
+    duration_sec: int | None = None
+    width: int | None = None
+    height: int | None = None
+    if isinstance(params, dict):
+        source_url = _non_empty_str(params.get("url"))
+        source_task_id = _non_empty_str(params.get("task_id"))
+        duration_sec = _parse_int(params.get("duration"))
+        width = _parse_int(params.get("width"))
+        height = _parse_int(params.get("height"))
+
+    size_bytes = 0 if kind == "folder" else _parse_size_bytes(item.size)
+    created_raw = raw.get("created_time") or item.created
+    modified_raw = raw.get("modified_time") or item.modified
+
+    return CatalogEntry(
+        id=item.id,
+        parent_id=item.parent_id if item.parent_id is not None else parent_id,
+        path=full_path,
+        name=item.name,
+        kind=kind,
+        profile=profile,
+        size_bytes=size_bytes,
+        mime_type=item.mime_type,
+        hash=_non_empty_str(item.hash),
+        source_url=source_url,
+        source_task_id=source_task_id,
+        duration_sec=duration_sec,
+        width=width,
+        height=height,
+        starred=bool(raw.get("starred", False)),
+        trashed=bool(raw.get("trashed", False)),
+        cloud_created_at=_parse_datetime(created_raw),
+        cloud_modified_at=_parse_datetime(modified_raw),
+        raw_data=raw,
+        last_seen_at=seen_at,
+    )
+
+
+def _normalize_kind(kind: str | None) -> str:
+    if kind in ("folder", "drive#folder"):
+        return "folder"
+    return "file"
+
+
+def _parse_size_bytes(size: str | int | None) -> int:
+    if isinstance(size, int):
+        return max(0, size)
+    if not size:
+        return 0
+    stripped = str(size).strip()
+    if stripped.isdigit():
+        return int(stripped)
+    return parse_size_bytes(stripped)
+
+
+def _parse_int(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(float(str(value).strip()))
+    except ValueError:
+        return None
+
+
+def _non_empty_str(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def _parse_datetime(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt

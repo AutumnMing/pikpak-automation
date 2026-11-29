@@ -844,6 +844,47 @@ class CliTests(unittest.TestCase):
         self.assertEqual(du_res.exit_code, 0, du_res.output)
         self.assertEqual(json.loads(du_res.output)["total_bytes"], 100)
 
+    def test_get_and_rename(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_files.side_effect = [
+            FilePage(files=[PikPakFile(id="d1", name="Movies", kind="folder")]),
+            FilePage(files=[PikPakFile(id="f1", name="a.mp4", kind="file")]),
+            FilePage(files=[PikPakFile(id="d1", name="Movies", kind="folder")]),
+            FilePage(files=[PikPakFile(id="f1", name="a.mp4", kind="file")]),
+        ]
+        client.get_file.return_value = PikPakFile(
+            id="f1",
+            name="a.mp4",
+            kind="file",
+            size="10 MB",
+            parent_id="d1",
+            created="2026-07-11 17:23",
+            modified="2026-07-11 17:23",
+            params={"url": "https://example.com/video", "duration": "90"},
+        )
+        client.rename.return_value = {"status": "ok"}
+
+        get_res = self.invoke_client(["get", "/Movies/a.mp4", "--raw"], client)
+        output = _output(get_res)
+        self.assertEqual(get_res.exit_code, 0, output)
+        self.assertIn("a.mp4", output)
+        self.assertIn("https://example.com/video", output)
+        self.assertIn("90s", output)
+        client.get_file.assert_called_once_with("f1", url_type=None, raw=True)
+
+        get_json_res = self.invoke_client(["get", "f1", "--url-type", "download", "--json"], client)
+        self.assertEqual(get_json_res.exit_code, 0, get_json_res.output)
+        self.assertEqual(json.loads(get_json_res.output)["id"], "f1")
+
+        rename_res = self.invoke_client(["rename", "/Movies/a.mp4", "b.mp4"], client)
+        self.assertEqual(rename_res.exit_code, 0, rename_res.output)
+        self.assertIn("已重命名为：b.mp4", rename_res.output)
+        client.rename.assert_called_once_with("f1", "b.mp4")
+
+        rename_json_res = self.invoke_client(["rename", "f1", "c.mp4", "--json"], client)
+        self.assertEqual(rename_json_res.exit_code, 0, rename_json_res.output)
+        self.assertEqual(json.loads(rename_json_res.output)["status"], "ok")
+
 
 if __name__ == "__main__":
     unittest.main()

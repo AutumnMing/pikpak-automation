@@ -139,6 +139,7 @@ class PikPakClient:
         limit: int = 100,
         token: str | None = None,
         kind: Literal["file", "folder"] | None = None,
+        raw: bool = False,
     ) -> FilePage:
         """列出目录内容，parent_id 为空表示根目录。"""
         args = ["ls"]
@@ -151,6 +152,8 @@ class PikPakClient:
             if kind not in ("file", "folder"):
                 raise ValueError("kind 只能是 'file' 或 'folder'")
             args.extend(["--type", kind])
+        if raw:
+            args.append("--raw")
         return FilePage.model_validate(self._json(args, timeout=self.timeout))
 
     def get_file(
@@ -158,10 +161,13 @@ class PikPakClient:
         file_id: str,
         *,
         url_type: Literal["download", "play", "all"] | None = None,
+        raw: bool = False,
     ) -> PikPakFile:
-        """获取文件或文件夹详情，可按需附带下载或播放地址。"""
+        """获取文件或文件夹详情，可按需附带下载、播放地址或原始 API JSON。"""
         args = ["get", _require_id(file_id)]
-        if url_type is not None:
+        if raw:
+            args.append("--raw")
+        elif url_type is not None:
             if url_type not in ("download", "play", "all"):
                 raise ValueError("url_type 只能是 'download'、'play' 或 'all'")
             args.extend(["--url-type", url_type])

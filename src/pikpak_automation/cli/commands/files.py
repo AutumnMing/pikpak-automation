@@ -349,9 +349,82 @@ def sync(
             raise typer.Exit(code=1)
 
 
+def get(
+    target: Annotated[str, typer.Argument(help="文件或文件夹 ID 或 /路径")],
+    url_type: Annotated[
+        Literal["download", "play", "all"] | None,
+        typer.Option("--url-type", help="附带链接类型：download / play / all"),
+    ] = None,
+    raw: Annotated[
+        bool,
+        typer.Option("--raw", help="获取原始 API 详情（含来源链接 params.url、媒体信息等）"),
+    ] = False,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """查看文件或文件夹详情。"""
+    with common.command_errors():
+        service = FileService(common.build_client(common.get_settings()))
+        resolved_id = service.resolve_target(target)
+        item = service.get_file(resolved_id, url_type=url_type, raw=raw)
+        if json_output:
+            typer.echo(item.model_dump_json(indent=2))
+            return
+
+        created = item.created or getattr(item, "created_time", None) or "-"
+        modified = item.modified or getattr(item, "modified_time", None) or "-"
+        typer.echo(f"名称：{item.name}")
+        typer.echo(f"ID：{item.id}")
+        typer.echo(f"类型：{item.kind or '-'}")
+        typer.echo(f"大小：{item.size or '-'}")
+        if item.parent_id is not None:
+            typer.echo(f"父目录 ID：{item.parent_id or '根目录'}")
+        typer.echo(f"创建时间：{created}")
+        typer.echo(f"修改时间：{modified}")
+        if item.mime_type:
+            typer.echo(f"MIME：{item.mime_type}")
+        if item.hash:
+            typer.echo(f"哈希：{item.hash}")
+        if item.phase:
+            typer.echo(f"状态：{item.phase}")
+
+        params = getattr(item, "params", None)
+        if isinstance(params, dict):
+            if params.get("url"):
+                typer.echo(f"来源链接：{params['url']}")
+            if params.get("task_id"):
+                typer.echo(f"来源任务 ID：{params['task_id']}")
+            if params.get("duration"):
+                typer.echo(f"时长：{params['duration']}s")
+            if params.get("width") and params.get("height"):
+                typer.echo(f"分辨率：{params['width']}x{params['height']}")
+
+        if item.download_url:
+            typer.echo(f"下载地址：{item.download_url}")
+        if item.play_url:
+            res = f" ({item.play_resolution})" if item.play_resolution else ""
+            typer.echo(f"播放地址{res}：{item.play_url}")
+
+
+def rename(
+    target: Annotated[str, typer.Argument(help="要重命名的文件或文件夹 ID 或 /路径")],
+    new_name: Annotated[str, typer.Argument(help="新名称")],
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """重命名文件或文件夹。"""
+    with common.command_errors():
+        service = FileService(common.build_client(common.get_settings()))
+        resolved_id = service.resolve_target(target)
+        result = service.rename(resolved_id, new_name)
+        if json_output:
+            typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+            return
+        typer.secho(f"已重命名为：{new_name}", fg=typer.colors.GREEN)
+
+
 def register(app: typer.Typer) -> None:
     """注册文件与传输命令到根 Typer 应用."""
     app.command("ls")(list_files)
+    app.command()(get)
     app.command()(find)
     app.command()(tree)
     app.command()(du)
@@ -361,6 +434,7 @@ def register(app: typer.Typer) -> None:
     app.command()(mkdir)
     app.command()(mv)
     app.command()(cp)
+    app.command()(rename)
     app.command()(rm)
 
 

@@ -72,16 +72,18 @@
 | `src/pikpak_automation/services/cloud_task_service.py` | 云下载任务 |
 | `src/pikpak_automation/services/share_service.py` | 分享与保存记录 |
 | `src/pikpak_automation/services/compress_service.py` | 扫描第一层子项、命名跳过、批量压缩、校验与删源 |
+| `src/pikpak_automation/services/catalog_service.py` | `ls --raw` BFS 遍历采集云端元数据、本地搜索与查重 |
 | `src/pikpak_automation/storage/database.py` | SQLAlchemy 异步引擎、会话工厂、建表 |
-| `src/pikpak_automation/storage/models.py` | `Job`、`Schedule` ORM 模型 |
+| `src/pikpak_automation/storage/models.py` | `Job`、`Schedule`、`CloudFile`、`SyncRun` ORM 模型 |
 | `src/pikpak_automation/storage/repository.py` | `JobRepository`，任务与 Cron 调度仓储 |
+| `src/pikpak_automation/storage/catalog_repository.py` | `CatalogRepository`，云端文件索引批量 Upsert 与查询 |
 | `src/pikpak_automation/tasks/models.py` | `JobInfo`、`JobStatus`、`JobContext`、`JobHandler`、`ScheduleInfo` |
 | `src/pikpak_automation/tasks/manager.py` | `TaskManager`、Worker 循环、重试、取消 |
-| `src/pikpak_automation/tasks/handlers.py` | upload/download 内置处理器 |
+| `src/pikpak_automation/tasks/handlers.py` | upload/download/compress/catalog_sync 内置处理器 |
 | `src/pikpak_automation/tasks/scheduler.py` | `JobScheduler`、Cron 校验、APScheduler 集成 |
 | `src/pikpak_automation/cli/main.py` | `pk` Typer 根应用装配与入口 |
 | `src/pikpak_automation/cli/common.py` | CLI 公共错误处理、工厂函数与仓储上下文 |
-| `src/pikpak_automation/cli/commands/` | 按领域拆分的 CLI 命令模块（auth/files/task/share/jobs/cron/compress/profile/trash/runtime） |
+| `src/pikpak_automation/cli/commands/` | 按领域拆分的 CLI 命令模块（auth/files/task/share/jobs/cron/compress/catalog/profile/trash/runtime） |
 | `src/pikpak_automation/api/app.py` | FastAPI 应用工厂与 lifespan |
 | `src/pikpak_automation/api/routes.py` | `/api/v1/jobs` 提交、查询、取消路由 |
 | `src/pikpak_automation/api/dependencies.py` | API Key 校验与任务仓储依赖 |

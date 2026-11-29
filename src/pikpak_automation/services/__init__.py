@@ -10,6 +10,12 @@ from .auth import (
     LoginSessionView,
     LoginState,
 )
+from .catalog_service import (
+    CatalogService,
+    CatalogSyncCancelled,
+    CatalogSyncResult,
+    CatalogTreeNode,
+)
 from .cloud_task_service import CloudTaskService
 from .file_service import DiskUsage, FileKind, FileService, SearchHit, TreeNode, UrlType
 from .share_service import ShareService
@@ -18,6 +24,10 @@ from .transfer_service import SyncResult, TransferCancelled, TransferService
 __all__ = [
     "AuthService",
     "AuthStatus",
+    "CatalogService",
+    "CatalogSyncCancelled",
+    "CatalogSyncResult",
+    "CatalogTreeNode",
     "CloudTaskService",
     "DiskUsage",
     "FileKind",

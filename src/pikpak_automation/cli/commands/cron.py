@@ -27,7 +27,7 @@ def cron_add(
     cron: Annotated[str, typer.Option("--cron", help="5 段 Cron 表达式，使用 UTC")],
     kind: Annotated[
         str,
-        typer.Option("--kind", help="任务类型: upload、download 或 compress"),
+        typer.Option("--kind", help="任务类型: upload、download、compress 或 catalog_sync"),
     ],
     path: Annotated[
         Path | None,
@@ -81,6 +81,10 @@ def cron_add(
         bool | None,
         typer.Option("--delete-source/--no-delete-source", help="compress 校验及上传成功后删源"),
     ] = None,
+    target: Annotated[
+        str | None,
+        typer.Option("--target", help="catalog_sync 起始目录 ID 或 /路径（默认全盘）"),
+    ] = None,
     json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
 ) -> None:
     """添加 Cron 任务。"""
@@ -117,6 +121,7 @@ def cron_add(
             volume_size=volume_size,
             overwrite=overwrite,
             delete_source=delete_source,
+            target=target,
             profile=profile,
         )
         if profile is not None and kind != JobKind.COMPRESS.value:
@@ -281,6 +286,7 @@ def _build_cron_payload(
     volume_size: str | None,
     overwrite: bool,
     delete_source: bool | None,
+    target: str | None,
     profile: str | None,
 ) -> dict[str, Any]:
     if kind == JobKind.UPLOAD.value:
@@ -327,4 +333,6 @@ def _build_cron_payload(
                 upload_cfg["profile"] = profile
             payload["upload"] = upload_cfg
         return payload
-    raise ValueError("--kind 只能是 upload、download 或 compress")
+    if kind == JobKind.CATALOG_SYNC.value:
+        return {"target": target or ""}
+    raise ValueError("--kind 只能是 upload、download、compress 或 catalog_sync")

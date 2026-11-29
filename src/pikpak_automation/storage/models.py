@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -75,4 +75,67 @@ class Schedule(Base):
         DateTime(timezone=True),
         default=utcnow,
         onupdate=utcnow,
+    )
+
+
+class CloudFile(Base):
+    """云端文件与目录本地索引."""
+
+    __tablename__ = "cloud_files"
+    __table_args__ = (
+        Index("ix_cloud_files_profile_parent_trashed", "profile", "parent_id", "trashed"),
+    )
+
+    profile: Mapped[str] = mapped_column(String(64), primary_key=True, default="default")
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    parent_id: Mapped[str] = mapped_column(String(64), index=True, default="")
+    path: Mapped[str] = mapped_column(Text, index=True)
+    name: Mapped[str] = mapped_column(String(512), index=True)
+    kind: Mapped[str] = mapped_column(String(16), index=True)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, index=True, default=0)
+    mime_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    hash: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True, index=True)
+    source_task_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    duration_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    starred: Mapped[bool] = mapped_column(Boolean, default=False)
+    trashed: Mapped[bool] = mapped_column(Boolean, index=True, default=False)
+    cloud_created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    cloud_modified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    raw_data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        index=True,
+        default=utcnow,
+    )
+
+
+class SyncRun(Base):
+    """云端索引同步执行记录."""
+
+    __tablename__ = "sync_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    profile: Mapped[str] = mapped_column(String(64), index=True, default="default")
+    root_path: Mapped[str] = mapped_column(Text, default="/")
+    status: Mapped[str] = mapped_column(String(20), index=True, default="running")
+    scanned_files: Mapped[int] = mapped_column(Integer, default=0)
+    scanned_folders: Mapped[int] = mapped_column(Integer, default=0)
+    marked_trashed: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )

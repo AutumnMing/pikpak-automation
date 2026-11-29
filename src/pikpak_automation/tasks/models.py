@@ -16,6 +16,7 @@ class JobKind(StrEnum):
     UPLOAD = "upload"
     DOWNLOAD = "download"
     COMPRESS = "compress"
+    CATALOG_SYNC = "catalog_sync"
 
 
 class JobStatus(StrEnum):

@@ -12,6 +12,7 @@ from ..core.config import get_settings, validate_profile_name
 from ..core.logging import configure_logging
 from . import common
 from .commands import auth, files, runtime
+from .commands.catalog import catalog_app
 from .commands.compress import compress_app
 from .commands.cron import cron_app
 from .commands.jobs import jobs_app
@@ -52,6 +53,7 @@ app.add_typer(cron_app, name="cron")
 app.add_typer(compress_app, name="compress")
 app.add_typer(profile_app, name="profile")
 app.add_typer(trash_app, name="trash")
+app.add_typer(catalog_app, name="catalog")
 runtime.register(app)
 
 

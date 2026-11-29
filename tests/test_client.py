@@ -95,6 +95,27 @@ class FileBrowseTests(ClientTestCase):
         self.assertEqual(page.files, [])
         self.assertEqual(self.executor.calls[0][0], ["ls", "-l", "100", "-F", "json"])
 
+    def test_list_files_raw_passes_raw_flag(self):
+        self.respond(
+            {
+                "files": [
+                    {
+                        "id": "f1",
+                        "name": "clip.mp4",
+                        "kind": "drive#file",
+                        "size": "2048",
+                        "params": {"url": "https://example.com/v1"},
+                    }
+                ]
+            }
+        )
+        page = self.client.list_files("p1", limit=200, raw=True)
+
+        self.assertEqual(
+            self.executor.calls[0][0], ["ls", "p1", "-l", "200", "--raw", "-F", "json"]
+        )
+        self.assertEqual(page.files[0].model_dump()["params"]["url"], "https://example.com/v1")
+
     def test_get_file_normalizes_type_and_mime(self):
         self.respond(
             {
@@ -116,6 +137,25 @@ class FileBrowseTests(ClientTestCase):
             self.executor.calls[0][0],
             ["get", "f1", "--url-type", "download", "-F", "json"],
         )
+
+    def test_get_file_raw_passes_flag_and_keeps_extra_fields(self):
+        self.respond(
+            {
+                "id": "f1",
+                "name": "movie.mp4",
+                "kind": "drive#file",
+                "size": "1048576",
+                "created_time": "2026-07-11T17:23:00Z",
+                "modified_time": "2026-07-11T17:23:00Z",
+                "params": {"url": "https://example.com/video", "duration": "120"},
+            }
+        )
+        file = self.client.get_file("f1", url_type="download", raw=True)
+
+        self.assertEqual(self.executor.calls[0][0], ["get", "f1", "--raw", "-F", "json"])
+        dumped = file.model_dump()
+        self.assertEqual(dumped["params"]["url"], "https://example.com/video")
+        self.assertEqual(dumped["created_time"], "2026-07-11T17:23:00Z")
 
 
 class FileOperationTests(ClientTestCase):

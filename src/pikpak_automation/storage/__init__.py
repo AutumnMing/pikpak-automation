@@ -1,7 +1,21 @@
 """数据持久层."""
 
+from .catalog_repository import CatalogEntry, CatalogRepository, CatalogStats, CatalogTreeRow
 from .database import Database
-from .models import Base, Job, Schedule, utcnow
+from .models import Base, CloudFile, Job, Schedule, SyncRun, utcnow
 from .repository import JobRepository
 
-__all__ = ["Base", "Database", "Job", "JobRepository", "Schedule", "utcnow"]
+__all__ = [
+    "Base",
+    "CatalogEntry",
+    "CatalogRepository",
+    "CatalogStats",
+    "CatalogTreeRow",
+    "CloudFile",
+    "Database",
+    "Job",
+    "JobRepository",
+    "Schedule",
+    "SyncRun",
+    "utcnow",
+]

@@ -288,9 +288,10 @@ class FileService:
         file_id: str,
         *,
         url_type: UrlType | None = None,
+        raw: bool = False,
     ) -> PikPakFile:
-        """获取文件详情."""
-        return self._client.get_file(file_id, url_type=url_type)
+        """获取文件详情。"""
+        return self._client.get_file(file_id, url_type=url_type, raw=raw)
 
     def create_folder(self, name: str, *, parent_id: str = "") -> dict[str, Any]:
         """创建文件夹."""

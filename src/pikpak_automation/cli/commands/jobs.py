@@ -94,6 +94,32 @@ def jobs_download(
         _print_submitted_job(info, json_output)
 
 
+@jobs_app.command("catalog-sync")
+def jobs_catalog_sync(
+    target: Annotated[str, typer.Argument(help="起始目录 ID 或 /路径，空表示全盘")] = "",
+    page_size: Annotated[
+        int,
+        typer.Option("--page-size", min=10, max=1000, help="每次拉取条数"),
+    ] = 500,
+    max_attempts: Annotated[
+        int,
+        typer.Option("--max-attempts", help="最大尝试次数"),
+    ] = 3,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """提交本地索引同步任务。"""
+    with common.command_errors():
+        settings = common.get_settings()
+        payload: dict[str, Any] = {
+            "target": target,
+            "page_size": page_size,
+        }
+        if (profile := common.get_active_profile()) is not None:
+            payload["profile"] = profile
+        info = asyncio.run(_submit_job(settings, JobKind.CATALOG_SYNC.value, payload, max_attempts))
+        _print_submitted_job(info, json_output)
+
+
 @jobs_app.command("ls")
 def jobs_ls(
     status: Annotated[

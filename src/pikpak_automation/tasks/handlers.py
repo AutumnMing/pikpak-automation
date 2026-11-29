@@ -7,6 +7,7 @@ import contextlib
 import logging
 import threading
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +16,10 @@ from ..adapters.pikpak.executor import CommandExecutor
 from ..adapters.pikpak.progress import ProgressUpdate
 from ..adapters.sevenzip.runner import SevenZipCancelled, SevenZipRunner
 from ..core.config import Settings
+from ..services.catalog_service import CatalogService, CatalogSyncCancelled
 from ..services.compress_service import CompressService, delete_local_path
 from ..services.transfer_service import TransferCancelled, TransferService
+from ..storage import CatalogRepository, Database
 from .models import JobContext, JobHandler, JobKind
 
 logger = logging.getLogger(__name__)
@@ -53,8 +56,9 @@ def build_builtin_handlers(
     *,
     service_factory: Callable[[], TransferService] | None = None,
     compress_service_factory: Callable[[], CompressService] | None = None,
+    catalog_service_factory: Callable[[str | None], CatalogService] | None = None,
 ) -> dict[str, JobHandler]:
-    """构建 upload/download/compress 任务处理器."""
+    """构建 upload/download/compress/catalog_sync 任务处理器."""
 
     def get_service(payload: dict[str, Any]) -> TransferService:
         if service_factory is not None:
@@ -255,10 +259,76 @@ def build_builtin_handlers(
             data["upload_job_ids"] = upload_job_ids
         return data
 
+    async def catalog_sync(
+        payload: dict[str, Any],
+        context: JobContext,
+    ) -> dict[str, Any]:
+        raw_target = payload.get("target") or ""
+        if not isinstance(raw_target, str):
+            raise ValueError("任务 payload.target 必须是字符串")
+        raw_profile = payload.get("profile")
+        if raw_profile is not None and not isinstance(raw_profile, str):
+            raise ValueError("任务 payload.profile 必须是字符串")
+        page_size = int(payload.get("page_size", 500))
+        if await context.cancelled():
+            return {"cancelled": True}
+
+        await context.report_progress(0.0, "开始同步本地索引")
+
+        async def _progress(files: int, folders: int, path: str) -> None:
+            await context.report_progress(
+                0.5,
+                f"已扫描 {files} 文件 / {folders} 目录：{path}",
+            )
+
+        if catalog_service_factory is not None:
+            service = catalog_service_factory(raw_profile)
+            try:
+                result = await service.sync(
+                    raw_target,
+                    profile=raw_profile,
+                    page_size=page_size,
+                    on_progress=_progress,
+                    cancel_check=context.cancelled,
+                )
+            except CatalogSyncCancelled:
+                return {"cancelled": True}
+        else:
+            profile_dir = settings.resolve_profile_dir(raw_profile)
+            env: dict[str, str] | None = None
+            if profile_dir is not None:
+                profile_dir.mkdir(parents=True, exist_ok=True)
+                env = {"PIKPAK_DIR": str(profile_dir)}
+            client = PikPakClient(
+                CommandExecutor(executable=settings.pikpak_cli_path, env=env),
+                timeout=settings.pikpak_timeout,
+            )
+            database = Database(settings.database_url)
+            await database.init()
+            try:
+                repo = CatalogRepository(database.session_factory)
+                service = CatalogService(repo, client)
+                try:
+                    result = await service.sync(
+                        raw_target,
+                        profile=raw_profile,
+                        page_size=page_size,
+                        on_progress=_progress,
+                        cancel_check=context.cancelled,
+                    )
+                except CatalogSyncCancelled:
+                    return {"cancelled": True}
+            finally:
+                await database.dispose()
+
+        await context.report_progress(1.0, "索引同步完成")
+        return asdict(result)
+
     return {
         JobKind.UPLOAD.value: upload,
         JobKind.DOWNLOAD.value: download,
         JobKind.COMPRESS.value: compress,
+        JobKind.CATALOG_SYNC.value: catalog_sync,
     }
 
 

@@ -14,7 +14,7 @@ from ..adapters.pikpak.client import PikPakAuthenticationError, PikPakClient
 from ..adapters.pikpak.executor import CommandExecutor, CommandExecutorError
 from ..core.config import Settings, get_settings
 from ..services.auth import AuthService, LoginFlowError
-from ..storage import Database, JobRepository
+from ..storage import CatalogRepository, Database, JobRepository
 
 _active_profile: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "pk_active_profile",
@@ -57,6 +57,17 @@ async def job_repository(settings: Settings) -> AsyncIterator[JobRepository]:
         await database.dispose()
 
 
+@contextlib.asynccontextmanager
+async def catalog_repository(settings: Settings) -> AsyncIterator[CatalogRepository]:
+    """初始化数据库并返回本地索引仓储."""
+    database = Database(settings.database_url)
+    await database.init()
+    try:
+        yield CatalogRepository(database.session_factory)
+    finally:
+        await database.dispose()
+
+
 def build_executor(settings: Settings, profile: str | None = None) -> CommandExecutor:
     """根据配置与 profile 构建 CommandExecutor."""
     selected = profile if profile is not None else get_active_profile()
@@ -90,6 +101,7 @@ __all__ = [
     "build_auth_service",
     "build_client",
     "build_executor",
+    "catalog_repository",
     "command_errors",
     "get_active_profile",
     "get_settings",
