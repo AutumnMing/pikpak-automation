@@ -4,7 +4,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
-from pikpak_automation.adapters.pikpak.client import PikPakClient
+from pikpak_automation.adapters.pikpak.client import PikPakClient, PikPakError
 from pikpak_automation.adapters.pikpak.models import FilePage, PikPakFile
 from pikpak_automation.core.config import Settings
 from pikpak_automation.services import CatalogService, CatalogSyncCancelled
@@ -374,6 +374,19 @@ class CatalogServiceTests(unittest.IsolatedAsyncioTestCase):
         nodes = await CatalogService(self.repo).tree("/202601/raikun325")
         self.assertEqual([n.id for n in nodes], ["f1", "d_sub"])
         self.assertEqual([c.id for c in nodes[1].children], ["f2"])
+
+    async def test_sync_retries_on_rate_limit_error(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_files.side_effect = [
+            PikPakError("rate limit exceeded", code="RATE_LIMITED"),
+            FilePage(files=[_raw_item("f1", "ok.mp4", size="100")]),
+        ]
+        result = await CatalogService(self.repo, client).sync(
+            max_retries=2,
+            backoff_base=0.0,
+        )
+        self.assertEqual(result.scanned_files, 1)
+        self.assertEqual(client.list_files.call_count, 2)
 
 
 if __name__ == "__main__":

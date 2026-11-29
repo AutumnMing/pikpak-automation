@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from ..adapters.pikpak.client import PikPakClient
+from ..adapters.pikpak.client import PikPakAuthenticationError, PikPakClient, PikPakError
 from ..adapters.pikpak.models import FilePage, PikPakFile
 from ..storage.catalog_repository import (
     CatalogEntry,
@@ -76,6 +76,8 @@ class CatalogService:
         profile: str | None = None,
         page_size: int = 500,
         delay_seconds: float = 0.0,
+        max_retries: int = 3,
+        backoff_base: float = 2.0,
         on_progress: CatalogProgressCallback | None = None,
         cancel_check: CatalogCancelCheck | None = None,
     ) -> CatalogSyncResult:
@@ -111,12 +113,12 @@ class CatalogService:
                     if cancel_check is not None and await cancel_check():
                         raise CatalogSyncCancelled("索引同步已取消")
 
-                    page: FilePage = await asyncio.to_thread(
-                        self._client.list_files,
+                    page = await self._list_page_with_retry(
                         folder_id,
-                        limit=page_size,
+                        page_size=page_size,
                         token=token,
-                        raw=True,
+                        max_retries=max_retries,
+                        backoff_base=backoff_base,
                     )
                     if page.files:
                         now = utcnow()
@@ -331,6 +333,43 @@ class CatalogService:
             return resolved_id, normalized, True
         info = client.get_file(stripped)
         return info.id, f"/{info.name}", False
+
+    async def _list_page_with_retry(
+        self,
+        folder_id: str,
+        *,
+        page_size: int,
+        token: str | None,
+        max_retries: int,
+        backoff_base: float,
+    ) -> FilePage:
+        assert self._client is not None
+        attempts = max(0, max_retries)
+        for attempt in range(attempts + 1):
+            try:
+                return await asyncio.to_thread(
+                    self._client.list_files,
+                    folder_id,
+                    limit=page_size,
+                    token=token,
+                    raw=True,
+                )
+            except PikPakAuthenticationError:
+                raise
+            except PikPakError as exc:
+                if attempt >= attempts:
+                    raise
+                wait_seconds = backoff_base * (2**attempt)
+                logger.warning(
+                    "ls --raw 遇到错误 (%s), 第 %d/%d 次重试前等待 %.2fs",
+                    exc,
+                    attempt + 1,
+                    attempts,
+                    wait_seconds,
+                )
+                if wait_seconds > 0:
+                    await asyncio.sleep(wait_seconds)
+        raise RuntimeError("unreachable")
 
 
 def _to_catalog_entry(
