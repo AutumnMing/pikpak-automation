@@ -9,8 +9,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import CursorResult, func, or_, select, update
+from sqlalchemy import CursorResult, func, or_, select, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .models import CloudFileDetail, CloudNode, SyncRun, utcnow
@@ -157,6 +158,7 @@ class CatalogRepository:
                     },
                 )
                 await session.execute(detail_stmt)
+                await _sync_fts_batch(session, batch)
                 total += len(batch)
             await session.commit()
         return total
@@ -275,10 +277,34 @@ class CatalogRepository:
         include_trashed: bool = False,
         limit: int = 50,
     ) -> list[CatalogRecord]:
-        """按关键字模糊搜索名称、路径或来源链接."""
+        """优先使用 SQLite FTS5 全文索引检索，未命中或不可用时回退 ILIKE 模糊匹配."""
         keyword = query.strip()
         if not keyword:
             raise ValueError("搜索关键词不能为空")
+
+        fts_ids = await self._search_fts_ids(keyword, profile=profile, limit=limit * 4)
+        if fts_ids:
+            stmt = (
+                select(CloudNode, CloudFileDetail)
+                .outerjoin(
+                    CloudFileDetail,
+                    (CloudNode.profile == CloudFileDetail.profile)
+                    & (CloudNode.id == CloudFileDetail.id),
+                )
+                .where(CloudNode.profile == profile, CloudNode.id.in_(fts_ids))
+            )
+            if not include_trashed:
+                stmt = stmt.where(CloudNode.trashed.is_(False))
+            if kind is not None:
+                stmt = stmt.where(CloudNode.kind == kind)
+            if source_type is not None:
+                stmt = stmt.where(CloudFileDetail.source_type == source_type)
+            stmt = stmt.order_by(CloudNode.path).limit(max(1, limit))
+            async with self._session_factory() as session:
+                rows = (await session.execute(stmt)).all()
+            if rows:
+                return [_pair_to_record(node, detail) for node, detail in rows]
+
         pattern = f"%{_escape_like(keyword)}%"
         stmt = (
             select(CloudNode, CloudFileDetail)
@@ -306,6 +332,32 @@ class CatalogRepository:
         async with self._session_factory() as session:
             rows = (await session.execute(stmt)).all()
         return [_pair_to_record(node, detail) for node, detail in rows]
+
+    async def _search_fts_ids(
+        self,
+        keyword: str,
+        *,
+        profile: str,
+        limit: int,
+    ) -> list[str]:
+        if len(keyword) < 2:
+            return []
+        safe_phrase = '"' + keyword.replace('"', '""') + '"'
+        try:
+            async with self._session_factory() as session:
+                rows = (
+                    await session.execute(
+                        text(
+                            "SELECT id FROM cloud_files_fts "
+                            "WHERE profile = :profile AND cloud_files_fts MATCH :q "
+                            "LIMIT :limit"
+                        ),
+                        {"profile": profile, "q": safe_phrase, "limit": max(1, limit)},
+                    )
+                ).all()
+            return [str(row[0]) for row in rows]
+        except OperationalError:
+            return []
 
     async def find_by_source_url(
         self,
@@ -600,3 +652,27 @@ def _normalize_root(root_path: str) -> str:
 
 def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+async def _sync_fts_batch(session: AsyncSession, batch: Sequence[CatalogEntry]) -> None:
+    try:
+        for item in batch:
+            await session.execute(
+                text("DELETE FROM cloud_files_fts WHERE profile = :profile AND id = :id"),
+                {"profile": item.profile, "id": item.id},
+            )
+            await session.execute(
+                text(
+                    "INSERT INTO cloud_files_fts(profile, id, name, path, source_url) "
+                    "VALUES (:profile, :id, :name, :path, :source_url)"
+                ),
+                {
+                    "profile": item.profile,
+                    "id": item.id,
+                    "name": item.name,
+                    "path": item.path,
+                    "source_url": item.source_url or "",
+                },
+            )
+    except OperationalError:
+        pass

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +76,7 @@ class Database:
         if not self._is_file_sqlite:
             async with self.engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
+                await self._ensure_fts_table(conn)
             return
 
         async with self.engine.connect() as conn:
@@ -85,6 +86,7 @@ class Database:
             try:
                 await autocommit_conn.run_sync(Base.metadata.create_all)
                 await self._ensure_sqlite_columns(autocommit_conn)
+                await self._ensure_fts_table(autocommit_conn)
                 await autocommit_conn.exec_driver_sql("COMMIT")
             except Exception:
                 await autocommit_conn.exec_driver_sql("ROLLBACK")
@@ -97,6 +99,15 @@ class Database:
         if "next_run_at" not in columns:
             await autocommit_conn.exec_driver_sql(
                 "ALTER TABLE jobs ADD COLUMN next_run_at DATETIME"
+            )
+
+    @staticmethod
+    async def _ensure_fts_table(conn: Any) -> None:
+        with suppress(OperationalError):
+            await conn.exec_driver_sql(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS cloud_files_fts "
+                "USING fts5(profile UNINDEXED, id UNINDEXED, name, path, source_url, "
+                "tokenize='unicode61')"
             )
 
     @staticmethod

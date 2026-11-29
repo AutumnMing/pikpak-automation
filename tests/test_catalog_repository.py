@@ -197,6 +197,9 @@ class CatalogRepositoryTests(unittest.IsolatedAsyncioTestCase):
         assert stats.last_sync is not None
         self.assertEqual(stats.last_sync.id, run.id)
 
+        fts_ids = await self.repo._search_fts_ids("clip_1", profile="default", limit=10)
+        self.assertIn("f1", fts_ids)
+
 
 if __name__ == "__main__":
     unittest.main()
