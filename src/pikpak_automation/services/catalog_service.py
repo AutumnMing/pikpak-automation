@@ -195,6 +195,10 @@ class CatalogService:
         profile: str | None = None,
         kind: Literal["file", "folder"] | None = None,
         source_type: str | None = None,
+        min_size_bytes: int | None = None,
+        max_size_bytes: int | None = None,
+        min_duration: int | None = None,
+        min_height: int | None = None,
         include_trashed: bool = False,
         limit: int = 50,
     ) -> list[CatalogRecord]:
@@ -204,6 +208,10 @@ class CatalogService:
             profile=profile or "default",
             kind=kind,
             source_type=source_type,
+            min_size_bytes=min_size_bytes,
+            max_size_bytes=max_size_bytes,
+            min_duration=min_duration,
+            min_height=min_height,
             include_trashed=include_trashed,
             limit=limit,
         )

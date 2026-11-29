@@ -164,6 +164,13 @@ class CatalogCliTests(unittest.TestCase):
                 self.assertEqual(src_search.exit_code, 0, src_search.output)
                 self.assertEqual(json.loads(src_search.output)[0]["source_type"], "url")
 
+                size_miss = runner.invoke(
+                    app,
+                    ["catalog", "search", "a.mp4", "--min-size", "10MB", "--json"],
+                )
+                self.assertEqual(size_miss.exit_code, 0, size_miss.output)
+                self.assertEqual(json.loads(size_miss.output), [])
+
 
 if __name__ == "__main__":
     unittest.main()

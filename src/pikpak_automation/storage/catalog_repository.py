@@ -274,6 +274,10 @@ class CatalogRepository:
         profile: str = "default",
         kind: Literal["file", "folder"] | None = None,
         source_type: str | None = None,
+        min_size_bytes: int | None = None,
+        max_size_bytes: int | None = None,
+        min_duration: int | None = None,
+        min_height: int | None = None,
         include_trashed: bool = False,
         limit: int = 50,
     ) -> list[CatalogRecord]:
@@ -299,6 +303,14 @@ class CatalogRepository:
                 stmt = stmt.where(CloudNode.kind == kind)
             if source_type is not None:
                 stmt = stmt.where(CloudFileDetail.source_type == source_type)
+            if min_size_bytes is not None:
+                stmt = stmt.where(CloudNode.size_bytes >= min_size_bytes)
+            if max_size_bytes is not None:
+                stmt = stmt.where(CloudNode.size_bytes <= max_size_bytes)
+            if min_duration is not None:
+                stmt = stmt.where(CloudFileDetail.duration_sec >= min_duration)
+            if min_height is not None:
+                stmt = stmt.where(CloudFileDetail.height >= min_height)
             stmt = stmt.order_by(CloudNode.path).limit(max(1, limit))
             async with self._session_factory() as session:
                 rows = (await session.execute(stmt)).all()
@@ -328,6 +340,14 @@ class CatalogRepository:
             stmt = stmt.where(CloudNode.kind == kind)
         if source_type is not None:
             stmt = stmt.where(CloudFileDetail.source_type == source_type)
+        if min_size_bytes is not None:
+            stmt = stmt.where(CloudNode.size_bytes >= min_size_bytes)
+        if max_size_bytes is not None:
+            stmt = stmt.where(CloudNode.size_bytes <= max_size_bytes)
+        if min_duration is not None:
+            stmt = stmt.where(CloudFileDetail.duration_sec >= min_duration)
+        if min_height is not None:
+            stmt = stmt.where(CloudFileDetail.height >= min_height)
         stmt = stmt.order_by(CloudNode.path).limit(max(1, limit))
         async with self._session_factory() as session:
             rows = (await session.execute(stmt)).all()

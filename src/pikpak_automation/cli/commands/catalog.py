@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 import typer
 
 from ...services.catalog_service import CatalogService, CatalogSyncResult, CatalogTreeNode
-from ...services.file_service import format_bytes
+from ...services.file_service import format_bytes, parse_size_bytes
 from ...storage.catalog_repository import CatalogRecord
 from .. import common
 
@@ -72,6 +72,18 @@ def catalog_search(
         Literal["url", "magnet", "share", "upload"] | None,
         typer.Option("--source-type", help="按来源过滤：url / magnet / share / upload"),
     ] = None,
+    min_size: Annotated[
+        str | None,
+        typer.Option("--min-size", help="最小文件大小，例如 500MB / 1GB"),
+    ] = None,
+    min_duration: Annotated[
+        int | None,
+        typer.Option("--min-duration", min=0, help="最小时长（秒）"),
+    ] = None,
+    min_height: Annotated[
+        int | None,
+        typer.Option("--min-height", min=0, help="最小视频高度（如 1080）"),
+    ] = None,
     include_trashed: Annotated[
         bool,
         typer.Option("--trashed", help="包含已标记移除的记录"),
@@ -83,6 +95,7 @@ def catalog_search(
     with common.command_errors():
         settings = common.get_settings()
         profile = common.get_active_profile() or "default"
+        min_size_bytes = parse_size_bytes(min_size) if min_size else None
 
         async def _run() -> list[CatalogRecord]:
             async with common.catalog_repository(settings) as repo:
@@ -91,6 +104,9 @@ def catalog_search(
                     profile=profile,
                     kind=kind,
                     source_type=source_type,
+                    min_size_bytes=min_size_bytes,
+                    min_duration=min_duration,
+                    min_height=min_height,
                     include_trashed=include_trashed,
                     limit=limit,
                 )
