@@ -53,7 +53,7 @@
 
 - 主分支提交：以 `git log --oneline -1` 为准
 - 测试数量：243
-- 代码质量：ruff、格式检查通过（`mypy` 存量待清理 `tests/test_api.py:148`、`tests/test_cli.py:855` 两处）
+- 代码质量：ruff、格式检查、mypy 全部通过
 - P0 真实异步上传/下载验收已通过（2026-11-14）
 - 详细路线图见 README 的 [后续计划](../README.md#roadmap)
 

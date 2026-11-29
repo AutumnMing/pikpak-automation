@@ -852,15 +852,17 @@ class CliTests(unittest.TestCase):
             FilePage(files=[PikPakFile(id="d1", name="Movies", kind="folder")]),
             FilePage(files=[PikPakFile(id="f1", name="a.mp4", kind="file")]),
         ]
-        client.get_file.return_value = PikPakFile(
-            id="f1",
-            name="a.mp4",
-            kind="file",
-            size="10 MB",
-            parent_id="d1",
-            created="2026-07-11 17:23",
-            modified="2026-07-11 17:23",
-            params={"url": "https://example.com/video", "duration": "90"},
+        client.get_file.return_value = PikPakFile.model_validate(
+            {
+                "id": "f1",
+                "name": "a.mp4",
+                "kind": "file",
+                "size": "10 MB",
+                "parent_id": "d1",
+                "created": "2026-07-11 17:23",
+                "modified": "2026-07-11 17:23",
+                "params": {"url": "https://example.com/video", "duration": "90"},
+            }
         )
         client.rename.return_value = {"status": "ok"}
 

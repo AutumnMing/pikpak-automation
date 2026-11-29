@@ -142,10 +142,13 @@ class ApiTests(unittest.TestCase):
 
     def test_catalog_endpoints(self):
         import asyncio
+        from typing import cast
+
+        from fastapi import FastAPI
 
         from pikpak_automation.storage import CatalogEntry
 
-        repo = self.client.app.state.catalog_repository  # type: ignore[union-attr]
+        repo = cast(FastAPI, self.client.app).state.catalog_repository
         asyncio.run(
             repo.upsert_files(
                 [
