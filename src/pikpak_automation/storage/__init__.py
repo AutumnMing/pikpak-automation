@@ -2,7 +2,7 @@
 
 from .catalog_repository import CatalogEntry, CatalogRepository, CatalogStats, CatalogTreeRow
 from .database import Database
-from .models import Base, CloudFile, Job, Schedule, SyncRun, utcnow
+from .models import Base, CloudFile, CloudFileDetail, CloudNode, Job, Schedule, SyncRun, utcnow
 from .repository import JobRepository
 
 __all__ = [
@@ -12,6 +12,8 @@ __all__ = [
     "CatalogStats",
     "CatalogTreeRow",
     "CloudFile",
+    "CloudFileDetail",
+    "CloudNode",
     "Database",
     "Job",
     "JobRepository",
