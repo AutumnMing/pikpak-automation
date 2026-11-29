@@ -30,6 +30,8 @@ class JobSubmitRequest(BaseModel):
             source_dir = self.payload.get("source_dir")
             if not isinstance(source_dir, str) or not source_dir:
                 raise ValueError("compress 任务需要非空 payload.source_dir")
+            if "password" in self.payload:
+                raise ValueError("compress 任务 payload 不允许包含明文 password")
         else:
             target = self.payload.get("target")
             if target is not None and not isinstance(target, str):

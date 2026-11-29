@@ -38,8 +38,8 @@
 - Cron 定时任务：`pk cron add/ls/rm`，Worker 启动时加载已启用调度
 - 细粒度上传/下载进度：解析官方 CLI 进度条，实时写入 Job，取消时终止子进程
 - 最小 HTTP API：`pk api`，health + 任务提交/查询/取消（含 `upload`/`download`/`compress`/`catalog_sync`）+ `/api/v1/catalog/*` 本地索引查询，API Key 认证
-- 多账号 profile：`pk --profile <name>`、`pk profile ls/rm`，通过 `PIKPAK_DIR` 隔离凭证
-- 本地 7z 批量压缩流水线：`pk compress run/submit`，`7z t` 校验、派生上传与安全删源（已真机验收）
+- 多账号 profile：`pk --profile <name>`、`pk profile ls/rm`，通过 `PIKPAK_DIR` 隔离凭证（2026-11-29 已完成双账号真机隔离验收）
+- 本地 7z 批量压缩流水线：`pk compress run/submit`，`7z t` 校验、派生上传与安全删源（2026-11-29 已完成压缩 + 上传真机端到端验收）
 - 云盘本地索引库：`pk catalog sync/search/tree/show/check-url/dupes/stats`，冷热分离双表（`cloud_nodes` + `cloud_file_details`）+ SQLite FTS5 全文检索 + 指数退避重试
 - 文件详情与重命名：`pk get`（支持 `--raw`）与 `pk rename`（支持 `/路径`）
 - 真实异步上传/下载验收（2026-11-14）
@@ -48,13 +48,12 @@
 ### 规划中
 
 - 启动 `pk api` 进行真机 HTTP 接口端到端验收
-- 多账号 `--profile` 双账号真机隔离验收
 
 ### 当前基线
 
 - 主分支提交：以 `git log --oneline -1` 为准
-- 测试数量：242
-- 代码质量：ruff、格式检查、mypy 全部通过
+- 测试数量：243
+- 代码质量：ruff、格式检查通过（`mypy` 存量待清理 `tests/test_api.py:148`、`tests/test_cli.py:855` 两处）
 - P0 真实异步上传/下载验收已通过（2026-11-14）
 - 详细路线图见 README 的 [后续计划](../README.md#roadmap)
 
@@ -335,6 +334,16 @@ running -> pending    (Worker 重启, recover_running)
 | `api_port` | `8000` | `pk api` 监听端口 |
 | `api_key` | `None` | HTTP API 的 `X-API-Key`；未设置时 API 拒绝服务 |
 | `worker_concurrency` | `2` | Worker 默认并发数 |
+| `profiles_dir` | `None` | 多账号 profile 根目录，未设置时为 `<data_dir>/profiles` |
+| `default_profile` | `None` | 默认使用的账号 profile 名称（未传 `--profile` 时回退） |
+| `sevenzip_path` | `None` | 本机 `7z` 可执行文件路径，未设置时自动探测 |
+| `compress_format` | `7z` | 默认压缩格式（`7z` 或 `zip`） |
+| `compress_level` | `5` | 默认压缩级别（`0-9`） |
+| `compress_volume_size` | `None` | 默认分卷大小（如 `500m`） |
+| `compress_password` | `None` | 默认压缩密码（**不写入 Job payload 与日志**） |
+| `compress_delete_source` | `False` | 校验及上传成功后是否默认删除源文件 |
+
+> 配置建议：普通默认值可放在 `config/settings.yaml`（或通过 `PIKPAK_AUTOMATION_CONFIG` 指定路径）；`api_key`、`compress_password` 等敏感字段建议放在 `.env` 或环境变量（`PIKPAK_AUTOMATION_API_KEY`、`PIKPAK_AUTOMATION_COMPRESS_PASSWORD`），避免明文写入 YAML。
 
 环境变量示例：
 
@@ -349,7 +358,7 @@ PIKPAK_AUTOMATION_DATABASE_URL=sqlite+aiosqlite:///data/pikpak.db
 <a id="testing"></a>
 ## 8. 测试与质量
 
-当前测试：176 个，全部通过。
+当前测试：243 个，全部通过。
 
 运行方式：
 

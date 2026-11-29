@@ -133,6 +133,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(comp_res.status_code, 202, comp_res.text)
         self.assertEqual(comp_res.json()["kind"], "compress")
 
+        bad_comp = self.client.post(
+            "/api/v1/jobs",
+            json={"kind": "compress", "payload": {"source_dir": "D:/in", "password": "123"}},
+            headers=HEADERS,
+        )
+        self.assertEqual(bad_comp.status_code, 422)
+
     def test_catalog_endpoints(self):
         import asyncio
 

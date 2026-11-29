@@ -1,6 +1,8 @@
 # 复制为 config/settings.yaml 后按需修改
 app_name: pikpak-automation
 data_dir: data
+# profiles_dir: data/profiles
+# default_profile: myuyu
 log_level: INFO
 # log_dir: data/logs
 database_url: sqlite+aiosqlite:///data/pikpak.db

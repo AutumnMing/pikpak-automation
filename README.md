@@ -298,7 +298,7 @@ curl -H "X-API-Key: change-me" http://127.0.0.1:8000/api/v1/jobs
 
 > 本节面向后续开发会话。开始新功能前，请先阅读 [项目知识库](docs/project-knowledge-base.md)。
 
-当前测试 176 个通过；主分支提交以 `git log --oneline -1` 为准。
+当前测试 243 个通过；主分支提交以 `git log --oneline -1` 为准。
 
 P0 真实异步上传/下载验收已于 2026-11-14 通过：上传/下载 Job 均从 pending 进入 succeeded，下载文件哈希与源文件一致，测试文件和目录已移入回收站。
 
@@ -308,13 +308,15 @@ ARCHITECTURE.md 已于 2026-11-14 同步到当前实现，补充了官方 CLI �
 
 P3 CI 与发布已于 2026-11-15 完成：[.github/workflows/ci.yml](.github/workflows/ci.yml) 在 push 与 PR 上运行 pytest/ruff/mypy，并构建 wheel/sdist、在干净虚拟环境安装 wheel 后验证 `pk --help` 与 `pikpak-automation --help`。
 
-P3 多账号 profile 已实现：支持 `pk --profile <name>` 全局参数、`pk profile ls/rm` 管理，以及 `jobs`/`cron`/`api` 通过 `payload.profile` 隔离 `PIKPAK_DIR`。
+P3 多账号 profile 已于 2026-11-29 完成双账号真机隔离验收：支持 `pk --profile <name>` 全局参数、`pk profile ls/rm` 管理，以及 `jobs`/`cron`/`api` 通过 `payload.profile` 隔离 `PIKPAK_DIR`；默认账号与 `myuyu` 独立登录、列目录均互不覆盖凭证。
+
+P4 本地批量压缩（7-Zip）与自动上传流水线已于 2026-11-29 完成真机端到端验收：`pk compress submit` 触发 `7z` 压缩与 `7z t` 校验后自动派生 `upload` 任务并上传至 PikPak，上传成功后按 `--delete-source` 清理本地源文件。
 
 以下按优先级排列：
 
 | 优先级 | 任务 | 目标与验收 |
 |---|---|---|
-| P3 | 多账号 profile（已完成编码与单测） | 按 `PIKPAK_DIR` 隔离账号；两个账号可独立登录、列目录，互不覆盖凭证 |
+| 待验收 | `pk api` 真机 HTTP 接口端到端验收 | 启动 `pk api` 验证任务提交（含 `compress`/`catalog_sync`）与 `/api/v1/catalog/*` 查询 |
 
 ### 暂不做
 
@@ -338,15 +340,16 @@ P3 多账号 profile 已实现：支持 `pk --profile <name>` 全局参数、`pk
 cp config/settings.example.yaml config/settings.yaml
 ```
 
-也可以用环境变量覆盖，前缀为 `PIKPAK_AUTOMATION_`，例如：
+也可以通过 `PIKPAK_AUTOMATION_CONFIG` 指定自定义 YAML 路径，或用环境变量 / `.env` 覆盖，前缀为 `PIKPAK_AUTOMATION_`，例如：
 
 ```text
 PIKPAK_AUTOMATION_PIKPAK_CLI_PATH=C:\Users\you\.pikpak\pikpak.exe
 PIKPAK_AUTOMATION_LOG_LEVEL=DEBUG
 PIKPAK_AUTOMATION_API_KEY=change-me
+PIKPAK_AUTOMATION_COMPRESS_PASSWORD=your-secret
 ```
 
-`api_key` 只在运行 `pk api` 时需要，缺失时 API 受保护接口返回 503。
+`api_key` 只在运行 `pk api` 时需要，缺失时 API 受保护接口返回 503；`api_key` 与 `compress_password` 等敏感项建议放在 `.env` 或环境变量中，避免明文写入 YAML。
 
 运行时日志写入 `data/logs/app.log`，`data/` 与 `downloads/` 已加入 `.gitignore`。
 
