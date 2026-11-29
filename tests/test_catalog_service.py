@@ -343,6 +343,38 @@ class CatalogServiceTests(unittest.IsolatedAsyncioTestCase):
             {"url": 1, "magnet": 1, "share": 1, "upload": 1},
         )
 
+    async def test_tree_works_for_partially_synced_subpath_without_root_node(self):
+        await self.repo.upsert_files(
+            [
+                CatalogEntry(
+                    id="f1",
+                    parent_id="remote_dir_id",
+                    path="/202601/raikun325/a.mp4",
+                    name="a.mp4",
+                    kind="file",
+                    size_bytes=512,
+                ),
+                CatalogEntry(
+                    id="d_sub",
+                    parent_id="remote_dir_id",
+                    path="/202601/raikun325/sub",
+                    name="sub",
+                    kind="folder",
+                ),
+                CatalogEntry(
+                    id="f2",
+                    parent_id="d_sub",
+                    path="/202601/raikun325/sub/b.mp4",
+                    name="b.mp4",
+                    kind="file",
+                    size_bytes=1024,
+                ),
+            ]
+        )
+        nodes = await CatalogService(self.repo).tree("/202601/raikun325")
+        self.assertEqual([n.id for n in nodes], ["f1", "d_sub"])
+        self.assertEqual([c.id for c in nodes[1].children], ["f2"])
+
 
 if __name__ == "__main__":
     unittest.main()

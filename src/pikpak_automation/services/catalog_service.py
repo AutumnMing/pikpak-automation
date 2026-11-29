@@ -260,32 +260,50 @@ class CatalogService:
         effective_profile = profile or "default"
         stripped = target.strip()
         if not stripped or stripped == "/":
-            root_id = ""
-            root_path = "/"
+            rows = await self._repo.list_tree_rows(
+                profile=effective_profile,
+                root_path="/",
+                include_trashed=include_trashed,
+            )
+            root_id: str | None = ""
         else:
             entry = await self.get_entry(stripped, profile=effective_profile)
-            if entry is None:
+            if entry is not None:
+                if entry.kind != "folder":
+                    raise ValueError(f"目标不是文件夹：{target}")
+                root_id = entry.id
+                rows = await self._repo.list_tree_rows(
+                    profile=effective_profile,
+                    root_path=entry.path,
+                    include_trashed=include_trashed,
+                )
+            elif stripped.startswith("/"):
+                normalized_root = "/" + stripped.strip("/")
+                rows = await self._repo.list_tree_rows(
+                    profile=effective_profile,
+                    root_path=normalized_root,
+                    include_trashed=include_trashed,
+                )
+                if not rows:
+                    raise ValueError(f"本地索引库中未找到目录：{target}")
+                root_id = None
+            else:
                 raise ValueError(f"本地索引库中未找到目录：{target}")
-            if entry.kind != "folder":
-                raise ValueError(f"目标不是文件夹：{target}")
-            root_id = entry.id
-            root_path = entry.path
 
-        rows = await self._repo.list_tree_rows(
-            profile=effective_profile,
-            root_path=root_path,
-            include_trashed=include_trashed,
-        )
+        known_ids = {row.id for row in rows}
         by_parent: dict[str, list[CatalogTreeRow]] = defaultdict(list)
+        top_rows: list[CatalogTreeRow] = []
         for row in rows:
             by_parent[row.parent_id].append(row)
+            if root_id is None and row.parent_id not in known_ids:
+                top_rows.append(row)
 
-        def _build(parent_id: str, depth: int) -> list[CatalogTreeNode]:
+        def _build_from_rows(level_rows: list[CatalogTreeRow], depth: int) -> list[CatalogTreeNode]:
             nodes: list[CatalogTreeNode] = []
-            for row in by_parent.get(parent_id, ()):
+            for row in level_rows:
                 children: list[CatalogTreeNode] = []
                 if row.kind == "folder" and (max_depth is None or depth < max_depth):
-                    children = _build(row.id, depth + 1)
+                    children = _build_from_rows(by_parent.get(row.id, []), depth + 1)
                 nodes.append(
                     CatalogTreeNode(
                         id=row.id,
@@ -299,7 +317,8 @@ class CatalogService:
                 )
             return nodes
 
-        return _build(root_id, 0)
+        initial_rows = top_rows if root_id is None else by_parent.get(root_id, [])
+        return _build_from_rows(initial_rows, 0)
 
     @staticmethod
     def _resolve_sync_root(client: PikPakClient, target: str) -> tuple[str, str, bool]:
