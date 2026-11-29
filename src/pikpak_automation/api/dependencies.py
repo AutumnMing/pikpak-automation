@@ -6,6 +6,7 @@ import secrets
 
 from fastapi import Header, HTTPException, Request, status
 
+from ..storage.catalog_repository import CatalogRepository
 from ..storage.repository import JobRepository
 
 
@@ -35,5 +36,16 @@ def get_repository(request: Request) -> JobRepository:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="任务数据库未就绪",
+        )
+    return repository
+
+
+def get_catalog_repository(request: Request) -> CatalogRepository:
+    """取出 lifespan 中创建的本地索引仓储."""
+    repository = getattr(request.app.state, "catalog_repository", None)
+    if repository is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="本地索引数据库未就绪",
         )
     return repository

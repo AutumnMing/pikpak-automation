@@ -8,8 +8,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from ..core.config import Settings, get_settings
+from ..storage.catalog_repository import CatalogRepository
 from ..storage.database import Database
 from ..storage.repository import JobRepository
+from .catalog_routes import router as catalog_router
 from .routes import router
 from .schemas import HealthResult
 
@@ -23,6 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         database = Database(resolved.database_url)
         await database.init()
         app.state.repository = JobRepository(database.session_factory)
+        app.state.catalog_repository = CatalogRepository(database.session_factory)
         try:
             yield
         finally:
@@ -42,4 +45,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return HealthResult(status="ok", app=resolved.app_name)
 
     app.include_router(router)
+    app.include_router(catalog_router)
     return app

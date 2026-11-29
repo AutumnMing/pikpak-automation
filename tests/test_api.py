@@ -116,6 +116,87 @@ class ApiTests(unittest.TestCase):
             422,
         )
 
+    def test_submit_catalog_sync_and_compress_jobs(self):
+        sync_res = self.client.post(
+            "/api/v1/jobs",
+            json={"kind": "catalog_sync", "payload": {"target": "/202601"}},
+            headers=HEADERS,
+        )
+        self.assertEqual(sync_res.status_code, 202, sync_res.text)
+        self.assertEqual(sync_res.json()["kind"], "catalog_sync")
+
+        comp_res = self.client.post(
+            "/api/v1/jobs",
+            json={"kind": "compress", "payload": {"source_dir": "D:/in"}},
+            headers=HEADERS,
+        )
+        self.assertEqual(comp_res.status_code, 202, comp_res.text)
+        self.assertEqual(comp_res.json()["kind"], "compress")
+
+    def test_catalog_endpoints(self):
+        import asyncio
+
+        from pikpak_automation.storage import CatalogEntry
+
+        repo = self.client.app.state.catalog_repository  # type: ignore[union-attr]
+        asyncio.run(
+            repo.upsert_files(
+                [
+                    CatalogEntry(
+                        id="d1",
+                        parent_id="",
+                        path="/Pornhub",
+                        name="Pornhub",
+                        kind="folder",
+                    ),
+                    CatalogEntry(
+                        id="f1",
+                        parent_id="d1",
+                        path="/Pornhub/a.mp4",
+                        name="a.mp4",
+                        kind="file",
+                        size_bytes=1024,
+                        hash="h1",
+                        source_type="url",
+                        source_url="https://example.com/1",
+                        raw_data={"id": "f1", "extra": "v"},
+                    ),
+                ]
+            )
+        )
+
+        search_res = self.client.get(
+            "/api/v1/catalog/search",
+            params={"q": "a.mp4", "source_type": "url"},
+            headers=HEADERS,
+        )
+        self.assertEqual(search_res.status_code, 200)
+        self.assertEqual(len(search_res.json()), 1)
+
+        tree_res = self.client.get("/api/v1/catalog/tree", headers=HEADERS)
+        self.assertEqual(tree_res.status_code, 200)
+        self.assertEqual(tree_res.json()[0]["children"][0]["id"], "f1")
+
+        check_res = self.client.get(
+            "/api/v1/catalog/check-url",
+            params={"url": "https://example.com/1"},
+            headers=HEADERS,
+        )
+        self.assertEqual(check_res.status_code, 200)
+        self.assertTrue(check_res.json()["exists"])
+
+        file_res = self.client.get(
+            "/api/v1/catalog/files/f1",
+            params={"raw": "true"},
+            headers=HEADERS,
+        )
+        self.assertEqual(file_res.status_code, 200)
+        self.assertEqual(file_res.json()["raw_data"]["extra"], "v")
+
+        stats_res = self.client.get("/api/v1/catalog/stats", headers=HEADERS)
+        self.assertEqual(stats_res.status_code, 200)
+        self.assertEqual(stats_res.json()["by_source_type"], {"url": 1})
+
 
 class ApiWithoutKeyTests(unittest.TestCase):
     def test_protected_routes_fail_closed(self):

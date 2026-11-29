@@ -12,7 +12,7 @@ from ..core.config import validate_profile_name
 class JobSubmitRequest(BaseModel):
     """提交本地异步任务的请求体."""
 
-    kind: Literal["upload", "download"]
+    kind: Literal["upload", "download", "compress", "catalog_sync"]
     payload: dict[str, Any] = Field(default_factory=dict)
     max_attempts: int = Field(default=3, ge=1, le=10)
 
@@ -22,10 +22,18 @@ class JobSubmitRequest(BaseModel):
             path = self.payload.get("path")
             if not isinstance(path, str) or not path:
                 raise ValueError("upload 任务需要非空 payload.path")
-        else:
+        elif self.kind == "download":
             file_id = self.payload.get("file_id")
             if not isinstance(file_id, str) or not file_id:
                 raise ValueError("download 任务需要非空 payload.file_id")
+        elif self.kind == "compress":
+            source_dir = self.payload.get("source_dir")
+            if not isinstance(source_dir, str) or not source_dir:
+                raise ValueError("compress 任务需要非空 payload.source_dir")
+        else:
+            target = self.payload.get("target")
+            if target is not None and not isinstance(target, str):
+                raise ValueError("catalog_sync 任务 payload.target 必须是字符串")
         profile = self.payload.get("profile")
         if profile is not None:
             if not isinstance(profile, str) or not profile:
