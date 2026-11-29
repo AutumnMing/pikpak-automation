@@ -298,6 +298,51 @@ class CatalogServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sub_tree[0].id, "d2")
         self.assertEqual(sub_tree[0].children, [])
 
+    async def test_source_type_classification_and_filtering(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_files.return_value = FilePage(
+            files=[
+                _raw_item(
+                    "f_url", "web.mp4", url="https://www.pornhub.com/view_video.php?viewkey=1"
+                ),
+                _raw_item("f_mag", "bt.zip", url="magnet:?xt=urn:btih:abc"),
+                PikPakFile.model_validate(
+                    {
+                        "id": "f_share",
+                        "name": "shared.mp4",
+                        "kind": "drive#file",
+                        "size": "100",
+                        "params": {
+                            "platform": "Share",
+                            "original_share_id": "s123",
+                            "url": "https://mypikpak.com/s/s123",
+                        },
+                    }
+                ),
+                _raw_item("f_up", "local.mp4"),
+            ]
+        )
+        service = CatalogService(self.repo, client)
+        await service.sync()
+
+        self.assertEqual([x.id for x in await service.search("web", source_type="url")], ["f_url"])
+        self.assertEqual(
+            [x.id for x in await service.search("bt", source_type="magnet")], ["f_mag"]
+        )
+        self.assertEqual(
+            [x.id for x in await service.search("shared", source_type="share")],
+            ["f_share"],
+        )
+        self.assertEqual(
+            [x.id for x in await service.search("local", source_type="upload")],
+            ["f_up"],
+        )
+        stats = await service.get_stats()
+        self.assertEqual(
+            stats.by_source_type,
+            {"url": 1, "magnet": 1, "share": 1, "upload": 1},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

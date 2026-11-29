@@ -157,6 +157,13 @@ class CatalogCliTests(unittest.TestCase):
                 self.assertIn("a.mp4", tree_text.output)
                 self.assertIn("[f1]", tree_text.output)
 
+                src_search = runner.invoke(
+                    app,
+                    ["catalog", "search", "a.mp4", "--source-type", "url", "--json"],
+                )
+                self.assertEqual(src_search.exit_code, 0, src_search.output)
+                self.assertEqual(json.loads(src_search.output)[0]["source_type"], "url")
+
 
 if __name__ == "__main__":
     unittest.main()
