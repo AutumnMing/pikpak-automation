@@ -37,19 +37,23 @@
 - SQLite 持久化、失败重试、取消、进程重启恢复
 - Cron 定时任务：`pk cron add/ls/rm`，Worker 启动时加载已启用调度
 - 细粒度上传/下载进度：解析官方 CLI 进度条，实时写入 Job，取消时终止子进程
-- 最小 HTTP API：`pk api`，health + 任务提交/查询/取消，API Key 认证
+- 最小 HTTP API：`pk api`，health + 任务提交/查询/取消（含 `upload`/`download`/`compress`/`catalog_sync`）+ `/api/v1/catalog/*` 本地索引查询，API Key 认证
 - 多账号 profile：`pk --profile <name>`、`pk profile ls/rm`，通过 `PIKPAK_DIR` 隔离凭证
+- 本地 7z 批量压缩流水线：`pk compress run/submit`，`7z t` 校验、派生上传与安全删源（已真机验收）
+- 云盘本地索引库：`pk catalog sync/search/tree/show/check-url/dupes/stats`，冷热分离双表（`cloud_nodes` + `cloud_file_details`）+ SQLite FTS5 全文检索 + 指数退避重试
+- 文件详情与重命名：`pk get`（支持 `--raw`）与 `pk rename`（支持 `/路径`）
 - 真实异步上传/下载验收（2026-11-14）
 - 配置、loguru 日志、pytest/ruff/mypy
 
 ### 规划中
 
-- 多账号 profile 真机双账号验收
+- 启动 `pk api` 进行真机 HTTP 接口端到端验收
+- 多账号 `--profile` 双账号真机隔离验收
 
 ### 当前基线
 
 - 主分支提交：以 `git log --oneline -1` 为准
-- 测试数量：176
+- 测试数量：242
 - 代码质量：ruff、格式检查、mypy 全部通过
 - P0 真实异步上传/下载验收已通过（2026-11-14）
 - 详细路线图见 README 的 [后续计划](../README.md#roadmap)

@@ -409,5 +409,8 @@ python -m venv /tmp/pkg-check && /tmp/pkg-check/bin/pip install dist/*.whl && /t
 ## 相关文档
 
 - 项目知识库：[docs/project-knowledge-base.md](docs/project-knowledge-base.md)
+- 云盘文件信息与本地存储方案：[docs/pikpak-file-knowledge-base.md](docs/pikpak-file-knowledge-base.md)
+- 本地批量压缩计划（P4）：[docs/p4-task-plan.md](docs/p4-task-plan.md)
+- 本地索引库计划（P5）：[docs/p5-task-plan.md](docs/p5-task-plan.md)
 - 官方 CLI 完整用法：[docs/pikpak-cli-reference.md](docs/pikpak-cli-reference.md)
 - 架构设计：[ARCHITECTURE.md](ARCHITECTURE.md)
