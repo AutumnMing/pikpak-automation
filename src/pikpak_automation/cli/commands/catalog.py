@@ -32,6 +32,10 @@ def catalog_sync(
         float,
         typer.Option("--delay", min=0.0, help="翻页与目录切换间隔秒数（限流保护）"),
     ] = 0.0,
+    resume: Annotated[
+        bool,
+        typer.Option("--resume", help="断点续传：跳过上次失败同步中已扫描的目录"),
+    ] = False,
     json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
 ) -> None:
     """将云端文件元数据同步到本地 SQLite 数据库。"""
@@ -48,6 +52,7 @@ def catalog_sync(
                     profile=profile,
                     page_size=page_size,
                     delay_seconds=delay,
+                    resume=resume,
                 )
 
         result = asyncio.run(_run())

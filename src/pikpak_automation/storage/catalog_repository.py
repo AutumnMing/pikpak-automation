@@ -559,6 +559,46 @@ class CatalogRepository:
             await session.refresh(run)
             return run
 
+    async def get_last_failed_sync_run(
+        self,
+        *,
+        profile: str = "default",
+        root_path: str = "/",
+    ) -> SyncRun | None:
+        """获取指定 profile 与路径最近一次失败的同步记录."""
+        stmt = (
+            select(SyncRun)
+            .where(
+                SyncRun.profile == profile,
+                SyncRun.root_path == _normalize_root(root_path),
+                SyncRun.status == "failed",
+            )
+            .order_by(SyncRun.started_at.desc())
+            .limit(1)
+        )
+        async with self._session_factory() as session:
+            return await session.scalar(stmt)
+
+    async def list_recent_folder_ids(
+        self,
+        *,
+        profile: str = "default",
+        since: datetime,
+    ) -> set[str]:
+        """列出指定时间之后已有子节点落库的目录 ID（说明该目录已被扫描）."""
+        stmt = (
+            select(CloudNode.parent_id)
+            .where(
+                CloudNode.profile == profile,
+                CloudNode.parent_id != "",
+                CloudNode.last_seen_at >= since,
+            )
+            .distinct()
+        )
+        async with self._session_factory() as session:
+            rows = (await session.scalars(stmt)).all()
+        return set(rows)
+
     async def finish_sync_run(
         self,
         run_id: str,

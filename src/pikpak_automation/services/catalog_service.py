@@ -78,6 +78,7 @@ class CatalogService:
         delay_seconds: float = 0.0,
         max_retries: int = 3,
         backoff_base: float = 2.0,
+        resume: bool = False,
         on_progress: CatalogProgressCallback | None = None,
         cancel_check: CatalogCancelCheck | None = None,
     ) -> CatalogSyncResult:
@@ -98,6 +99,22 @@ class CatalogService:
         seen_before = run.started_at
         if seen_before.tzinfo is None:
             seen_before = seen_before.replace(tzinfo=UTC)
+
+        skip_folder_ids: set[str] = set()
+        if resume:
+            failed_run = await self._repo.get_last_failed_sync_run(
+                profile=effective_profile,
+                root_path=root_path,
+            )
+            if failed_run is not None:
+                failed_start = failed_run.started_at
+                if failed_start.tzinfo is None:
+                    failed_start = failed_start.replace(tzinfo=UTC)
+                seen_before = failed_start
+                skip_folder_ids = await self._repo.list_recent_folder_ids(
+                    profile=effective_profile,
+                    since=failed_start,
+                )
         scanned_files = 0
         scanned_folders = 0
 
@@ -108,6 +125,8 @@ class CatalogService:
                     raise CatalogSyncCancelled("索引同步已取消")
 
                 folder_id, folder_path = queue.popleft()
+                if folder_id and folder_id in skip_folder_ids:
+                    continue
                 token: str | None = None
                 while True:
                     if cancel_check is not None and await cancel_check():

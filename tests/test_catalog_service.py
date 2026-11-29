@@ -388,6 +388,36 @@ class CatalogServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.scanned_files, 1)
         self.assertEqual(client.list_files.call_count, 2)
 
+    async def test_sync_resume_skips_already_scanned_folders(self):
+        client = MagicMock(spec=PikPakClient)
+        client.list_files.side_effect = [
+            FilePage(
+                files=[
+                    _raw_item("d_done", "Done", kind="drive#folder", size=None),
+                    _raw_item("d_todo", "Todo", kind="drive#folder", size=None),
+                ]
+            ),
+            FilePage(files=[_raw_item("f_done", "done.mp4", parent_id="d_done", size="50")]),
+            RuntimeError("interrupted"),
+        ]
+        service = CatalogService(self.repo, client)
+        with self.assertRaises(RuntimeError):
+            await service.sync()
+
+        # 断点续传时 d_done 已有子节点落库，应跳过 d_done 只拉根目录和 d_todo
+        client.list_files.side_effect = [
+            FilePage(
+                files=[
+                    _raw_item("d_done", "Done", kind="drive#folder", size=None),
+                    _raw_item("d_todo", "Todo", kind="drive#folder", size=None),
+                ]
+            ),
+            FilePage(files=[_raw_item("f_todo", "todo.mp4", parent_id="d_todo", size="100")]),
+        ]
+        resumed = await service.sync(resume=True)
+        self.assertEqual(resumed.scanned_files, 1)
+        self.assertEqual(client.list_files.call_count, 5)
+
 
 if __name__ == "__main__":
     unittest.main()
