@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import json
 from dataclasses import asdict
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import typer
@@ -333,16 +335,25 @@ def catalog_tree(
         int | None,
         typer.Option("--depth", min=0, help="最大展示深度，默认不限"),
     ] = None,
+    min_size: Annotated[
+        str | None,
+        typer.Option("--min-size", help="最小文件大小，例如 500MB / 1GB"),
+    ] = None,
     include_trashed: Annotated[
         bool,
         typer.Option("--trashed", help="包含已标记移除的记录"),
     ] = False,
+    output: Annotated[
+        Path | None,
+        typer.Option("-o", "--output", help="导出到文件（.csv 或 .json）"),
+    ] = None,
     json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
 ) -> None:
     """从本地索引库导出嵌套树形结构（包含各文件 ID，零网络请求）。"""
     with common.command_errors():
         settings = common.get_settings()
         profile = common.get_active_profile() or "default"
+        min_size_bytes = parse_size_bytes(min_size) if min_size else None
 
         async def _run() -> list[CatalogTreeNode]:
             async with common.catalog_repository(settings) as repo:
@@ -354,6 +365,22 @@ def catalog_tree(
                 )
 
         nodes = asyncio.run(_run())
+        if min_size_bytes is not None:
+            nodes = _filter_tree_min_size(nodes, min_size_bytes)
+
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            if output.suffix.lower() == ".csv":
+                _export_tree_csv(nodes, output)
+            else:
+                payload = [node.model_dump(mode="json") for node in nodes]
+                output.write_text(
+                    json.dumps(payload, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            typer.secho(f"已导出目录树：{output}", fg=typer.colors.GREEN)
+            return
+
         if json_output:
             typer.echo(
                 json.dumps(
@@ -382,6 +409,37 @@ def _print_catalog_tree(nodes: list[CatalogTreeNode], prefix: str = "") -> None:
         if node.children:
             child_prefix = f"{prefix}{'    ' if is_last else '│   '}"
             _print_catalog_tree(node.children, child_prefix)
+
+
+def _filter_tree_min_size(
+    nodes: list[CatalogTreeNode],
+    min_size_bytes: int,
+) -> list[CatalogTreeNode]:
+    filtered: list[CatalogTreeNode] = []
+    for node in nodes:
+        if node.kind == "folder":
+            children = _filter_tree_min_size(node.children, min_size_bytes)
+            if children:
+                filtered.append(node.model_copy(update={"children": children}))
+        elif node.size_bytes >= min_size_bytes:
+            filtered.append(node)
+    return filtered
+
+
+def _export_tree_csv(nodes: list[CatalogTreeNode], output: Path) -> None:
+    with output.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["id", "parent_id", "path", "name", "kind", "size_bytes"])
+
+        def _write(items: list[CatalogTreeNode]) -> None:
+            for item in items:
+                writer.writerow(
+                    [item.id, item.parent_id, item.path, item.name, item.kind, item.size_bytes]
+                )
+                if item.children:
+                    _write(item.children)
+
+        _write(nodes)
 
 
 def _serialize_file(item: CatalogRecord) -> dict[str, Any]:

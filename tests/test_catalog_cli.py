@@ -171,6 +171,15 @@ class CatalogCliTests(unittest.TestCase):
                 self.assertEqual(size_miss.exit_code, 0, size_miss.output)
                 self.assertEqual(json.loads(size_miss.output), [])
 
+                csv_out = Path(tmp) / "tree.csv"
+                export_res = runner.invoke(
+                    app,
+                    ["catalog", "tree", "--min-size", "1KB", "-o", str(csv_out)],
+                )
+                self.assertEqual(export_res.exit_code, 0, export_res.output)
+                self.assertTrue(csv_out.exists())
+                self.assertIn("a.mp4", csv_out.read_text(encoding="utf-8-sig"))
+
 
 if __name__ == "__main__":
     unittest.main()
