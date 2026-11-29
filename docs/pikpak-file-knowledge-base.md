@@ -11,7 +11,7 @@
 通过低速率抽样当前账户根目录与典型子目录，PikPak 的条目在 `--raw` 原始接口下统一返回 `drive#folder`（文件夹）与 `drive#file`（文件）两种形态，但 **`params` 字段会随文件来源不同而显著变化**：
 
 | 来源类型 | 典型样本 | `params.platform` | `params.url` | 其他特征字段 |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | **URL 云端下载** | `/Pornhub/.../AI Allowed Us to FUCK, StepBro!.mp4` | `"Pornhub"`（对应站点名） | 原始网页链接（如 `http://www.pornhub.com/...`） | `duration`、`width`、`height`、`platform_icon: platform_offline` |
 | **磁力链接下载** | `/pc_4060备份/rarbg_db.zip` | 无（省略） | `magnet:?xt=urn:btih:...` | `global_file_kind`、`global_file_root`、`platform_icon: platform_offline` |
 | **他人分享转存（文件）** | `/202601/raikun325/モデルスタイルのドM美女さんに膣内.mp4` | `"Share"` | PikPak 原分享链接 `https://mypikpak.com/s/...` | `original_share_id`、`task_id`、`platform_icon: platform_restore` |
@@ -19,6 +19,7 @@
 | **本地直接上传 / 新建目录** | `/pc_4060备份/upload_20241119` | 无 | 无 | `original_share_id: ""`，仅基础时间戳与 `db_modify_time` |
 
 ### 关键观察结论
+
 1. **文件夹也有来源**：别人分享转存的文件夹会携带 `original_share_id` 和 `platform: "Share"`；文件夹固定 `size="0"`、`hash=""`、`medias=[]`。
 2. **精简 `ls` vs 原始 `--raw`**：
    - 普通 `ls` 只返回 `id`、`name`、`parent_id`、`kind`、`size`（展示字符串）、`hash`、`modified`，**丢失了 `params`、`created_time`、`audit`、`medias`**。
@@ -30,7 +31,9 @@
 ## 二、由浅入深的本地存储方案
 
 ### 第一层（入门级）：单表存储 + 索引投影（当前项目已实现）
+
 适合 **几千 ~ 十几万条** 文件的本机个人网盘，使用单文件 **SQLite（WAL 模式）**：
+
 - **核心表 `cloud_files`**：
   - **联合主键**：`(profile, id)`，支持多账号隔离。
   - **树形关系**：`parent_id`（邻接表）+ `path`（物化路径，如 `/202601/raikun325/xxx.mp4`）。
@@ -41,11 +44,14 @@
   - **查文件明细**：拿到 `id` 后按主键点查完整行与 `raw_data`（`pk catalog show <id> --raw`）。
 
 ### 第二层（进阶级）：冷热分离双表 + 来源分类字段
+
 当文件规模达到 **数十万级** 或需要更细粒度的来源分析时，可演进为 1:1 关联的两张表：
+
 1. **`cloud_nodes`（窄表，高频遍历）**：只存 `(profile, id)`、`parent_id`、`path`、`name`、`kind`、`size_bytes`、`trashed`、`last_seen_at`。页面小、SQLite 缓存命中率极高。
 2. **`cloud_file_details`（宽表，按 ID 点查）**：存 `hash`、`mime_type`、`source_type`（归一化枚举：`url` / `magnet` / `share` / `upload`）、`source_platform`（`Pornhub` / `Share` 等）、`source_url`、`original_share_id`、`duration_sec`、`width`/`height`、`raw_data`、`detail_synced_at`。
 
 ### 第三层（专家级）：FTS5 全文检索 + 增量同步
+
 - 为 `name`、`path`、`source_url` 建立 SQLite **FTS5 虚拟表**，把 `LIKE '%关键词%'` 的全表扫描优化为毫秒级倒排索引检索。
 - 配合 `pk cron` 定时刷新，实现本地索引与云端目录的准实时同步。
 
