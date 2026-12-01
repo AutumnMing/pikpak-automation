@@ -238,6 +238,24 @@ pk task add <url> --to /YouTube/某UP主
 pk task add <url> --to /Pornhub/某模特 --skip-existing   # 索引中已有相同来源链接则跳过
 ```
 
+批量导入链接（清单每行 `链接[ 作者]`，`#` 为注释；作者缺省用 `--author`）：
+
+```bash
+pk task import links.txt --root /Pornhub --dry-run     # 先预览目标目录
+pk task import links.txt --root /Pornhub               # 逐条提交，单条失败不影响其余，默认按索引去重
+pk task import links.txt --root /YouTube --job         # 作为异步任务由 pk server worker 执行（可取消/重试）
+```
+
+清理候选报告（默认只读；`--apply` 才会移入云端回收站，可用 `pk file trash restore` 恢复）：
+
+```bash
+pk catalog cleanup --under /Pornhub --min-height 720 --min-duration 60   # 低清晰度 / 过短
+pk catalog cleanup --under /Pornhub --dupes --empty-folders              # 重复(保留最早一份) / 空文件夹
+pk catalog cleanup --under /Pornhub/某模特 --min-height 720 --apply      # 确认后移入回收站
+```
+
+清理前请先完整 `pk catalog sync`，否则未扫描的目录会被误判为空；执行 `--apply` 后需重新同步索引。Web UI（`pk server serve`）新增「作者库」页面 `/library`，可按作者目录汇总、排序、逐级下钻并在目录内搜索。
+
 ### 本地批量压缩（7-Zip）
 
 对源目录第一层的每个文件/子目录分别压缩（支持 `7z`/`zip`、压缩级别、分卷、`7z t` 校验、失败跳过重试与自动衔接上传）：

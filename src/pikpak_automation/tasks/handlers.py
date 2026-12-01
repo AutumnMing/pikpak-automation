@@ -18,6 +18,7 @@ from ..adapters.sevenzip.runner import SevenZipCancelled, SevenZipRunner
 from ..core.config import Settings
 from ..services.catalog_service import CatalogService, CatalogSyncCancelled
 from ..services.compress_service import CompressService, delete_local_path
+from ..services.library_service import LibraryService
 from ..services.transfer_service import TransferCancelled, TransferService
 from ..storage import CatalogRepository, Database
 from .models import JobContext, JobHandler, JobKind
@@ -57,6 +58,7 @@ def build_builtin_handlers(
     service_factory: Callable[[], TransferService] | None = None,
     compress_service_factory: Callable[[], CompressService] | None = None,
     catalog_service_factory: Callable[[str | None], CatalogService] | None = None,
+    library_service_factory: Callable[[str | None], LibraryService] | None = None,
 ) -> dict[str, JobHandler]:
     """构建 upload/download/compress/catalog_sync 任务处理器."""
 
@@ -324,7 +326,75 @@ def build_builtin_handlers(
         await context.report_progress(1.0, "索引同步完成")
         return asdict(result)
 
+    async def task_import(
+        payload: dict[str, Any],
+        context: JobContext,
+    ) -> dict[str, Any]:
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list) or not raw_items:
+            raise ValueError("任务 payload.items 必须是非空列表")
+        items: list[tuple[str, str | None]] = []
+        for entry in raw_items:
+            if not isinstance(entry, dict) or not isinstance(entry.get("url"), str):
+                raise ValueError("payload.items 每项必须包含字符串 url")
+            to = entry.get("to")
+            if to is not None and not isinstance(to, str):
+                raise ValueError("payload.items[].to 必须是字符串")
+            items.append((entry["url"], to))
+        raw_profile = payload.get("profile")
+        if raw_profile is not None and not isinstance(raw_profile, str):
+            raise ValueError("任务 payload.profile 必须是字符串")
+        skip_existing = bool(payload.get("skip_existing", True))
+
+        async def _progress(done: int, total: int) -> None:
+            await context.report_progress(done / total, f"已提交 {done}/{total}")
+
+        await context.report_progress(0.0, "开始批量导入")
+        if library_service_factory is not None:
+            service = library_service_factory(raw_profile)
+            outcomes = await service.add_many(
+                items,
+                skip_existing=skip_existing,
+                on_progress=_progress,
+                cancel_check=context.cancelled,
+            )
+        else:
+            profile_dir = settings.resolve_profile_dir(raw_profile)
+            env: dict[str, str] | None = None
+            if profile_dir is not None:
+                profile_dir.mkdir(parents=True, exist_ok=True)
+                env = {"PIKPAK_DIR": str(profile_dir)}
+            client = PikPakClient(
+                CommandExecutor(executable=settings.pikpak_cli_path, env=env),
+                timeout=settings.pikpak_timeout,
+            )
+            database = Database(settings.database_url)
+            await database.init()
+            try:
+                service = LibraryService(
+                    client,
+                    CatalogRepository(database.session_factory),
+                    profile=raw_profile or "default",
+                )
+                outcomes = await service.add_many(
+                    items,
+                    skip_existing=skip_existing,
+                    on_progress=_progress,
+                    cancel_check=context.cancelled,
+                )
+            finally:
+                await database.dispose()
+
+        if await context.cancelled():
+            return {"cancelled": True, "items": [o.to_dict() for o in outcomes]}
+        await context.report_progress(1.0, "批量导入完成")
+        counts = {
+            s: sum(1 for o in outcomes if o.status == s) for s in ("added", "skipped", "failed")
+        }
+        return {**counts, "items": [o.to_dict() for o in outcomes]}
+
     return {
+        JobKind.TASK_IMPORT.value: task_import,
         JobKind.UPLOAD.value: upload,
         JobKind.DOWNLOAD.value: download,
         JobKind.COMPRESS.value: compress,

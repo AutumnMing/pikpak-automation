@@ -12,8 +12,9 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
 from ..core.config import Settings
-from ..services import AuthService
+from ..services import AuthService, CatalogService
 from ..services.file_service import FileService
+from ..storage.catalog_repository import CatalogRepository
 from ..storage.models import Job
 from ..storage.repository import JobRepository
 from ..tasks import JobKind
@@ -21,6 +22,7 @@ from .dependencies import (
     get_auth_service,
     get_file_service,
     get_templates,
+    get_web_catalog_repository,
     get_web_repository,
     get_web_settings,
 )
@@ -32,6 +34,9 @@ SettingsDep = Annotated[Settings, Depends(get_web_settings)]
 FileServiceDep = Annotated[FileService, Depends(get_file_service)]
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 RepositoryDep = Annotated[JobRepository, Depends(get_web_repository)]
+CatalogRepoDep = Annotated[CatalogRepository, Depends(get_web_catalog_repository)]
+
+_LIBRARY_SORTS = ("size", "count", "name", "recent")
 
 
 def _format_bytes(size: int | str | None) -> str:
@@ -434,5 +439,66 @@ async def topbar_status(
         {
             "profile": settings.default_profile,
             "logged_in": logged_in,
+        },
+    )
+
+
+@router.get("/library", response_class=HTMLResponse)
+async def library_page(
+    request: Request,
+    templates: TemplatesDep,
+    settings: SettingsDep,
+    repo: CatalogRepoDep,
+    root: str = Query(default=""),
+    sort: str = Query(default="size"),
+    depth: int = Query(default=1, ge=1, le=5),
+    q: str = Query(default=""),
+) -> HTMLResponse:
+    """按作者/文件夹浏览本地索引: 目录汇总与目录内搜索."""
+    if sort not in _LIBRARY_SORTS:
+        sort = "size"
+    if not root:
+        root = settings.library_roots[0] if settings.library_roots else "/"
+    root = "/" + root.strip().strip("/") if root.strip().strip("/") else "/"
+    profile = settings.default_profile or "default"
+    service = CatalogService(repo)
+    folders = await service.folder_stats(root, depth=depth, sort=sort, profile=profile)  # type: ignore[arg-type]
+    results: list[dict[str, Any]] = []
+    if q.strip():
+        hits = await service.search(q.strip(), under=root, profile=profile, limit=100)
+        results = [
+            {"path": h.path, "kind": h.kind, "size_text": _format_bytes(h.size_bytes)} for h in hits
+        ]
+    segments = [s for s in root.strip("/").split("/") if s]
+    crumbs = [{"name": "/", "path": "/"}] + [
+        {"name": seg, "path": "/" + "/".join(segments[: i + 1])} for i, seg in enumerate(segments)
+    ]
+    rows = [
+        {
+            "name": f.name if f.path != root or len(folders) == 1 else "(直属文件)",
+            "path": f.path,
+            "is_self": f.path == root,
+            "files": f.files,
+            "size_text": _format_bytes(f.total_bytes),
+            "modified_text": f.last_modified.strftime("%Y-%m-%d") if f.last_modified else "-",
+        }
+        for f in folders
+    ]
+    return templates.TemplateResponse(
+        request,
+        "library.html",
+        {
+            "active_page": "library",
+            "profile": settings.default_profile,
+            "root": root,
+            "sort": sort,
+            "depth": depth,
+            "q": q,
+            "crumbs": crumbs,
+            "rows": rows,
+            "total_files": sum(f.files for f in folders),
+            "total_size_text": _format_bytes(sum(f.total_bytes for f in folders)),
+            "results": results,
+            "sorts": _LIBRARY_SORTS,
         },
     )

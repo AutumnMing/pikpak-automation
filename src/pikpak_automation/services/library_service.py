@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -38,6 +39,34 @@ def join_target(root: str | None, author: str | None) -> str | None:
     if not segments:
         return None
     return "/" + "/".join(segments)
+
+
+_URL_PREFIXES = ("http://", "https://", "magnet:")
+
+
+def parse_import_lines(
+    text: str,
+    *,
+    root: str | None = None,
+    default_author: str | None = None,
+) -> list[tuple[str, str | None]]:
+    """解析批量导入清单: 每行 `链接[<空白>作者]`, 支持 # 注释与空行.
+
+    返回 (url, 目标目录) 列表; 目标目录 = /<root>/<作者>, 无作者时用 default_author.
+    """
+    items: list[tuple[str, str | None]] = []
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip().lstrip("\ufeff").strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t", 1) if "\t" in line else line.split(None, 1)
+        url = parts[0].strip()
+        if not url.lower().startswith(_URL_PREFIXES):
+            raise ValueError(f"第 {number} 行不是有效链接（需 http/https/magnet）：{url[:60]}")
+        author = parts[1].strip() if len(parts) > 1 else ""
+        author = author.replace("/", "_").replace("\\", "_").strip() or (default_author or "")
+        items.append((url, join_target(root, author)))
+    return items
 
 
 class LibraryService:
@@ -90,11 +119,18 @@ class LibraryService:
         items: list[tuple[str, str | None]],
         *,
         skip_existing: bool = True,
+        on_progress: Callable[[int, int], Awaitable[None]] | None = None,
+        cancel_check: Callable[[], Awaitable[bool]] | None = None,
     ) -> list[AddOutcome]:
         """批量入库, 单条失败不影响其余; 同一目录只解析/创建一次."""
         outcomes: list[AddOutcome] = []
         seen: set[str] = set()
-        for url, to in items:
+        total = len(items)
+        for index, (url, to) in enumerate(items):
+            if cancel_check is not None and await cancel_check():
+                break
+            if on_progress is not None:
+                await on_progress(index, total)
             key = url.strip()
             if key in seen:
                 outcomes.append(AddOutcome(url=key, status="skipped", existing=["(本批次重复)"]))

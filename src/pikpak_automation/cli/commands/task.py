@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from ...services.cloud_task_service import CloudTaskService
-from ...services.library_service import AddOutcome, LibraryService
+from ...services.library_service import AddOutcome, LibraryService, parse_import_lines
+from ...tasks import JobKind
 from .. import common
 
 task_app = typer.Typer(
@@ -162,6 +164,97 @@ def task_watch(
     with common.command_errors():
         service = CloudTaskService(common.build_client(common.get_settings()))
         _watch_task(service, task_id)
+
+
+@task_app.command("import")
+def task_import(
+    file: Annotated[Path, typer.Argument(help="链接清单文件，每行 `链接[ 作者]`，# 开头为注释")],
+    root: Annotated[
+        str | None,
+        typer.Option("--root", help="平台根目录，如 /Pornhub；目标为 <root>/<作者>"),
+    ] = None,
+    author: Annotated[
+        str | None,
+        typer.Option("--author", help="清单中未写作者的链接使用的默认作者目录"),
+    ] = None,
+    skip_existing: Annotated[
+        bool,
+        typer.Option("--skip-existing/--no-skip-existing", help="跳过本地索引中已有的来源链接"),
+    ] = True,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="只解析并展示，不提交")] = False,
+    as_job: Annotated[
+        bool,
+        typer.Option("--job", help="作为异步任务提交（由 pk server worker 执行，支持取消/重试）"),
+    ] = False,
+    max_attempts: Annotated[int, typer.Option("--max-attempts", help="--job 最大尝试次数")] = 3,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """批量导入链接到作者目录（目录自动创建，可按索引去重）。"""
+    with common.command_errors():
+        if not file.is_file():
+            raise ValueError(f"清单文件不存在：{file}")
+        items = parse_import_lines(
+            file.read_text(encoding="utf-8-sig"), root=root, default_author=author
+        )
+        if not items:
+            raise ValueError("清单中没有有效链接")
+
+        if dry_run:
+            if json_output:
+                typer.echo(
+                    json.dumps(
+                        [{"url": u, "to": t} for u, t in items], ensure_ascii=False, indent=2
+                    )
+                )
+            else:
+                typer.echo(f"共 {len(items)} 条（dry-run，未提交）：")
+                for url, to in items:
+                    typer.echo(f"  {to or '/'}  <-  {url}")
+            return
+
+        profile = common.get_active_profile()
+        if as_job:
+            from .jobs import _print_submitted_job, _submit_job
+
+            payload = {
+                "items": [{"url": u, "to": t} for u, t in items],
+                "skip_existing": skip_existing,
+            }
+            if profile is not None:
+                payload["profile"] = profile
+            info = asyncio.run(
+                _submit_job(common.get_settings(), JobKind.TASK_IMPORT.value, payload, max_attempts)
+            )
+            _print_submitted_job(info, json_output)
+            return
+
+        settings = common.get_settings()
+        client = common.build_client(settings)
+
+        async def _run() -> list[AddOutcome]:
+            if skip_existing:
+                async with common.catalog_repository(settings) as repo:
+                    return await LibraryService(
+                        client, repo, profile=profile or "default"
+                    ).add_many(items, skip_existing=True)
+            return await LibraryService(client, profile=profile or "default").add_many(
+                items, skip_existing=False
+            )
+
+        outcomes = asyncio.run(_run())
+        if json_output:
+            typer.echo(json.dumps([o.to_dict() for o in outcomes], ensure_ascii=False, indent=2))
+        else:
+            for o in outcomes:
+                mark = {"added": "+", "skipped": "=", "failed": "!"}[o.status]
+                extra = o.error or (", ".join(o.existing) if o.existing else (o.folder or ""))
+                typer.echo(f"[{mark}] {o.url}  {extra}")
+            added = sum(o.status == "added" for o in outcomes)
+            skipped = sum(o.status == "skipped" for o in outcomes)
+            failed = sum(o.status == "failed" for o in outcomes)
+            typer.echo(f"完成：新增 {added}，跳过 {skipped}，失败 {failed}")
+        if any(o.status == "failed" for o in outcomes):
+            raise typer.Exit(code=1)
 
 
 def _add_via_library(client, url: str, *, to: str | None, skip_existing: bool) -> AddOutcome:

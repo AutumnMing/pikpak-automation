@@ -267,6 +267,116 @@ def _print_folder_stats(settings, profile, *, roots, depth, sort, top, json_outp
             typer.echo("  （无数据，请先执行 pk catalog sync）")
 
 
+@catalog_app.command("cleanup")
+def catalog_cleanup(
+    under: Annotated[
+        str | None,
+        typer.Option("--under", help="限定云端目录，如 /Pornhub/某模特"),
+    ] = None,
+    min_height: Annotated[
+        int | None,
+        typer.Option("--min-height", min=1, help="找出视频高度低于该值的文件（如 720）"),
+    ] = None,
+    min_duration: Annotated[
+        int | None,
+        typer.Option("--min-duration", min=1, help="找出时长低于该秒数的文件"),
+    ] = None,
+    empty_folders: Annotated[
+        bool, typer.Option("--empty-folders", help="找出空文件夹（需先完整 catalog sync）")
+    ] = False,
+    dupes: Annotated[
+        bool, typer.Option("--dupes", help="按 hash 找重复文件，每组保留最早的一份")
+    ] = False,
+    apply: Annotated[
+        bool, typer.Option("--apply", help="将候选项移入云端回收站（可恢复），默认只出报告")
+    ] = False,
+    yes: Annotated[bool, typer.Option("-y", "--yes", help="--apply 时跳过确认")] = False,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """清理候选报告：低清晰度/过短/重复/空文件夹（默认只读，--apply 才移入回收站）。"""
+    with common.command_errors():
+        settings = common.get_settings()
+        profile = common.get_active_profile() or "default"
+
+        async def _run():
+            async with common.catalog_repository(settings) as repo:
+                return await CatalogService(repo).cleanup_report(
+                    under=under,
+                    min_height=min_height,
+                    min_duration=min_duration,
+                    empty_folders=empty_folders,
+                    dupes=dupes,
+                    profile=profile,
+                )
+
+        report = asyncio.run(_run())
+        removable = report.removable_records()
+        if json_output and not apply:
+            typer.echo(
+                json.dumps(
+                    {
+                        "low_res": [_serialize_file(i) for i in report.low_res],
+                        "short": [_serialize_file(i) for i in report.short],
+                        "empty_folders": [_serialize_file(i) for i in report.empty_folders],
+                        "duplicates": [
+                            {
+                                "keep": _serialize_file(keep),
+                                "remove": [_serialize_file(i) for i in extras],
+                            }
+                            for keep, extras in report.duplicates
+                        ],
+                        "removable_count": len(removable),
+                        "removable_bytes": sum(i.size_bytes for i in removable),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return
+
+        def _section(title: str, items: list[CatalogRecord]) -> None:
+            if not items:
+                return
+            typer.echo(
+                f"\n{title}：{len(items)} 项，{format_bytes(sum(i.size_bytes for i in items))}"
+            )
+            for item in items:
+                typer.echo(f"  {item.id}  {format_bytes(item.size_bytes):>10}  {item.path}")
+
+        _section(f"高度 < {min_height}", report.low_res)
+        _section(f"时长 < {min_duration}s", report.short)
+        _section("空文件夹", report.empty_folders)
+        if report.duplicates:
+            typer.echo(f"\n重复文件：{len(report.duplicates)} 组")
+            for keep, extras in report.duplicates:
+                typer.echo(f"  保留 {keep.path}")
+                for item in extras:
+                    typer.echo(f"  删除 {item.id}  {item.path}")
+        typer.echo(
+            f"\n合计建议移入回收站：{len(removable)} 项，"
+            f"{format_bytes(sum(i.size_bytes for i in removable))}"
+        )
+        if not apply:
+            if removable:
+                typer.echo("（仅报告，未做任何修改；加 --apply 才会执行）")
+            return
+        if not removable:
+            return
+        if not yes and not typer.confirm(f"确认将以上 {len(removable)} 项移入回收站？"):
+            typer.echo("已取消")
+            return
+        from ...services.file_service import FileService
+
+        service = FileService(common.build_client(settings))
+        ids = [i.id for i in removable]
+        for start in range(0, len(ids), 50):
+            service.delete(ids[start : start + 50])
+        typer.secho(
+            f"已移入回收站：{len(ids)} 项（可用 pk file trash restore 恢复）；请重新 pk catalog sync 刷新索引",
+            fg=typer.colors.GREEN,
+        )
+
+
 @catalog_app.command("stats")
 def catalog_stats(
     by_folder: Annotated[

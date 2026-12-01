@@ -9,10 +9,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import CursorResult, func, or_, select, text, update
+from sqlalchemy import CursorResult, exists, func, or_, select, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from .models import CloudFileDetail, CloudNode, SyncRun, utcnow
 
@@ -480,6 +481,80 @@ class CatalogRepository:
             if key:
                 grouped[key].append(_pair_to_record(node, detail))
         return dict(grouped)
+
+    async def query_files(
+        self,
+        *,
+        profile: str = "default",
+        under: str | None = None,
+        max_height: int | None = None,
+        max_duration: int | None = None,
+    ) -> list[CatalogRecord]:
+        """查询活跃文件: height < max_height 且/或 duration < max_duration(缺失元数据不命中)."""
+        stmt = (
+            select(CloudNode, CloudFileDetail)
+            .join(
+                CloudFileDetail,
+                (CloudNode.profile == CloudFileDetail.profile)
+                & (CloudNode.id == CloudFileDetail.id),
+            )
+            .where(
+                CloudNode.profile == profile,
+                CloudNode.kind == "file",
+                CloudNode.trashed.is_(False),
+            )
+        )
+        under_clause = _under_clause(under)
+        if under_clause is not None:
+            stmt = stmt.where(under_clause)
+        if max_height is not None:
+            stmt = stmt.where(
+                CloudFileDetail.height.is_not(None), CloudFileDetail.height < max_height
+            )
+        if max_duration is not None:
+            stmt = stmt.where(
+                CloudFileDetail.duration_sec.is_not(None),
+                CloudFileDetail.duration_sec < max_duration,
+            )
+        stmt = stmt.order_by(CloudNode.path)
+        async with self._session_factory() as session:
+            rows = (await session.execute(stmt)).all()
+        return [_pair_to_record(node, detail) for node, detail in rows]
+
+    async def list_empty_folders(
+        self,
+        *,
+        profile: str = "default",
+        under: str | None = None,
+    ) -> list[CatalogRecord]:
+        """列出没有任何活跃子节点的目录(需先完整 catalog sync, 否则未扫描目录会被误判为空)."""
+        child = aliased(CloudNode)
+        has_child = exists().where(
+            child.profile == CloudNode.profile,
+            child.parent_id == CloudNode.id,
+            child.trashed.is_(False),
+        )
+        stmt = (
+            select(CloudNode, CloudFileDetail)
+            .outerjoin(
+                CloudFileDetail,
+                (CloudNode.profile == CloudFileDetail.profile)
+                & (CloudNode.id == CloudFileDetail.id),
+            )
+            .where(
+                CloudNode.profile == profile,
+                CloudNode.kind == "folder",
+                CloudNode.trashed.is_(False),
+                ~has_child,
+            )
+        )
+        under_clause = _under_clause(under)
+        if under_clause is not None:
+            stmt = stmt.where(under_clause)
+        stmt = stmt.order_by(CloudNode.path)
+        async with self._session_factory() as session:
+            rows = (await session.execute(stmt)).all()
+        return [_pair_to_record(node, detail) for node, detail in rows]
 
     async def folder_stats(
         self,

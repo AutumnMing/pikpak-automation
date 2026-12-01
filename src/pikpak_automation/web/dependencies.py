@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from ..core.config import Settings, get_settings
 from ..services import AuthService
 from ..services.file_service import FileService
+from ..storage.catalog_repository import CatalogRepository
 from ..storage.repository import JobRepository
 
 
@@ -30,6 +31,11 @@ def get_web_settings(request: Request) -> Settings:
 def get_web_repository(request: Request) -> JobRepository:
     """获取任务仓库."""
     return cast(JobRepository, request.app.state.repository)
+
+
+def get_web_catalog_repository(request: Request) -> CatalogRepository:
+    """获取本地索引仓库."""
+    return cast(CatalogRepository, request.app.state.catalog_repository)
 
 
 def get_file_service(request: Request) -> FileService:

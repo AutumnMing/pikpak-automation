@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -57,6 +57,30 @@ class CatalogTreeNode(BaseModel):
     kind: str
     size_bytes: int
     children: list[CatalogTreeNode] = Field(default_factory=list)
+
+
+@dataclass(slots=True)
+class CleanupReport:
+    """清理候选报告(只读); removable_records 汇总所有建议移入回收站的条目."""
+
+    low_res: list[CatalogRecord] = field(default_factory=list)
+    short: list[CatalogRecord] = field(default_factory=list)
+    empty_folders: list[CatalogRecord] = field(default_factory=list)
+    # 每组: (保留的一份, 建议删除的其余副本)
+    duplicates: list[tuple[CatalogRecord, list[CatalogRecord]]] = field(default_factory=list)
+
+    @property
+    def duplicate_removals(self) -> list[CatalogRecord]:
+        return [item for _, extras in self.duplicates for item in extras]
+
+    def removable_records(self) -> list[CatalogRecord]:
+        seen: set[str] = set()
+        result: list[CatalogRecord] = []
+        for item in [*self.low_res, *self.short, *self.duplicate_removals, *self.empty_folders]:
+            if item.id not in seen:
+                seen.add(item.id)
+                result.append(item)
+        return result
 
 
 class CatalogService:
@@ -265,6 +289,50 @@ class CatalogService:
             profile=profile or "default",
             under=under,
         )
+
+    async def cleanup_report(
+        self,
+        *,
+        under: str | None = None,
+        min_height: int | None = None,
+        min_duration: int | None = None,
+        empty_folders: bool = False,
+        dupes: bool = False,
+        profile: str | None = None,
+    ) -> CleanupReport:
+        """生成清理候选报告(不修改任何数据). 至少需要启用一项条件."""
+        if min_height is None and min_duration is None and not empty_folders and not dupes:
+            raise ValueError(
+                "至少指定一项清理条件: min_height / min_duration / empty_folders / dupes"
+            )
+        effective = profile or "default"
+        report = CleanupReport()
+        if min_height is not None:
+            report.low_res = await self._repo.query_files(
+                profile=effective, under=under, max_height=min_height
+            )
+        if min_duration is not None:
+            report.short = await self._repo.query_files(
+                profile=effective, under=under, max_duration=min_duration
+            )
+        if empty_folders:
+            report.empty_folders = await self._repo.list_empty_folders(
+                profile=effective, under=under
+            )
+        if dupes:
+            groups = await self._repo.find_duplicates(by="hash", profile=effective, under=under)
+            far_future = datetime.max.replace(tzinfo=UTC)
+
+            def keep_key(item: CatalogRecord) -> tuple[datetime, str]:
+                created = item.cloud_created_at
+                if created is not None and created.tzinfo is None:
+                    created = created.replace(tzinfo=UTC)
+                return (created or far_future, item.path)
+
+            for items in groups.values():
+                ordered = sorted(items, key=keep_key)
+                report.duplicates.append((ordered[0], ordered[1:]))
+        return report
 
     async def folder_stats(
         self,
