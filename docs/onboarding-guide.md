@@ -73,7 +73,7 @@ pk --help
    - 数据模型（`PikPakFile`、`JobInfo`、`CompressResult`）全部基于 `BaseModel`，自带校验与 `.model_dump()` JSON 序列化。
    - `Settings`（[config.py](file:///d:/coding/py_projects/pikpak-automation/src/pikpak_automation/core/config.py)）演示了多配置源优先级：`初始化参数 > 环境变量 (PIKPAK_AUTOMATION_*) > .env > config/settings.yaml`。
 3. **Typer（CLI 框架）**
-   - 通过 Python 类型注解 + `Annotated[..., typer.Option(...)]` 自动生成 `--help`、参数校验与子命令树（`pk jobs`、`pk cron`、`pk compress`、`pk catalog` 等）。
+   - 通过 Python 类型注解 + `Annotated[..., typer.Option(...)]` 自动生成 `--help`、参数校验与子命令树（`pk job`、`pk job cron`、`pk compress`、`pk catalog` 等）。
 4. **Ruff（Lint + Format）**
    - 替代传统的 flake8 + isort + black，一条命令完成代码风格检查与格式化。
 5. **Pytest + `pytest-asyncio`**

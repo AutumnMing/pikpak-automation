@@ -158,27 +158,25 @@ class CliTests(unittest.TestCase):
         for command in (
             "login",
             "status",
-            "ls",
-            "find",
-            "tree",
-            "du",
-            "sync",
-            "upload",
-            "download",
-            "mkdir",
-            "mv",
-            "cp",
-            "rm",
-            "worker",
-            "api",
+            "file",
             "task",
             "share",
-            "trash",
-            "jobs",
-            "cron",
+            "catalog",
+            "compress",
+            "job",
+            "server",
             "profile",
         ):
             self.assertIn(command, result.output)
+
+        file_help = runner.invoke(app, ["file", "--help"]).output
+        for command in ("ls", "find", "tree", "du", "sync", "upload", "download",
+                        "mkdir", "mv", "cp", "rm", "trash"):
+            self.assertIn(command, file_help)
+        server_help = runner.invoke(app, ["server", "--help"]).output
+        for command in ("worker", "api", "serve"):
+            self.assertIn(command, server_help)
+        self.assertIn("cron", runner.invoke(app, ["job", "--help"]).output)
 
     def test_login_success(self):
         fake = FakeAuthService(

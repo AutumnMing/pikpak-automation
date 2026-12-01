@@ -10,15 +10,15 @@ PikPak 网盘自动化工具，基于分层架构和端口适配器模式实现�
 
 - 官方 `pikpak` CLI 适配层（`CommandExecutor` + `PikPakClient`）
 - 设备码登录流程管理与 `pk` 命令行入口
-- 文件浏览、搜索、树状展示、空间统计、增量同步、上传、下载、创建目录、移动、复制、删除（支持原生 ID、`/` 开头云端路径解析与通配符批量匹配、`pk find`、`pk tree`、`pk du`、`pk sync`、`pk mkdir --parents`、`pk trash ls/restore`）
+- 文件浏览、搜索、树状展示、空间统计、增量同步、上传、下载、创建目录、移动、复制、删除（支持原生 ID、`/` 开头云端路径解析与通配符批量匹配、`pk file find`、`pk file tree`、`pk file du`、`pk file sync`、`pk file mkdir --parents`、`pk file trash ls/restore`）
 - 云下载任务管理：`pk task add/ls/get/watch/rm`
 - 分享管理：`pk share create/ls/get/restore/rm/history`
-- 本地异步任务：`pk jobs`、`pk worker`，SQLite 持久化、重试、取消、进度与进程恢复
+- 本地异步任务：`pk job`、`pk server worker`，SQLite 持久化、重试、取消、进度与进程恢复
 - 细粒度上传/下载进度：通过 `CommandStream` 解析官方 CLI 进度条，实时写入 Job；取消时终止子进程
 - 真实异步上传/下载验收（2026-11-14）：Job 全链路 succeeded，下载内容哈希一致
-- Cron 定时任务：`pk cron add/ls/rm`，Worker 启动时加载已启用的调度
+- Cron 定时任务：`pk job cron add/ls/rm`，Worker 启动时加载已启用的调度
 - 本地批量压缩：`pk compress run/submit`，调用本机 `7z` 分项压缩、校验，并可自动衔接上传与删源
-- 最小 HTTP API：`pk api`，health + 任务提交/查询/取消，API Key 认证
+- 最小 HTTP API：`pk server api`，health + 任务提交/查询/取消，API Key 认证
 - 多账号 profile：`pk --profile <name>` 与 `pk profile ls/rm`，通过 `PIKPAK_DIR` 隔离凭证目录，支持异步任务与 Cron 调度透传
 - YAML + 环境变量配置，loguru 日志（控制台 + 文件轮转）
 - pytest / ruff / mypy 质量检查
@@ -68,39 +68,39 @@ pk status
 列出目录：
 
 ```bash
-pk ls
+pk file ls
 ```
 
 ```bash
-pk ls <folderID> --json
+pk file ls <folderID> --json
 ```
 
 上传与下载：
 
 ```bash
-pk upload ./movie.mp4 -p <folderID> -w
+pk file upload ./movie.mp4 -p <folderID> -w
 ```
 
 ```bash
-pk download <fileID>
+pk file download <fileID>
 ```
 
 基础文件操作：
 
 ```bash
-pk mkdir "Movies"
+pk file mkdir "Movies"
 ```
 
 ```bash
-pk mv <fileID> <targetFolderID>
+pk file mv <fileID> <targetFolderID>
 ```
 
 ```bash
-pk cp <fileID> <targetFolderID>
+pk file cp <fileID> <targetFolderID>
 ```
 
 ```bash
-pk rm <fileID>
+pk file rm <fileID>
 ```
 
 ### 云下载任务
@@ -172,49 +172,49 @@ pk share history
 提交异步任务：
 
 ```bash
-pk jobs upload ./movie.mp4 -p <folderID>
+pk job upload ./movie.mp4 -p <folderID>
 ```
 
 ```bash
-pk jobs download <fileID> -o ./movie.mp4
+pk job download <fileID> -o ./movie.mp4
 ```
 
 启动 Worker 持续消费 pending 任务：
 
 ```bash
-pk worker
+pk server worker
 ```
 
 只处理当前任务后退出：
 
 ```bash
-pk worker --once
+pk server worker --once
 ```
 
 查看与管理任务：
 
 ```bash
-pk jobs ls
+pk job ls
 ```
 
 ```bash
-pk jobs get <jobID>
+pk job get <jobID>
 ```
 
 ```bash
-pk jobs cancel <jobID>
+pk job cancel <jobID>
 ```
 
 ```bash
-pk jobs watch <jobID>
+pk job watch <jobID>
 ```
 
 - 任务保存在 `data/pikpak.db`（SQLite），进程重启后自动恢复遗留的 running 任务
-- `pk worker --workers N` 设置并发数，`--poll-interval` 设置空闲轮询间隔
+- `pk server worker --workers N` 设置并发数，`--poll-interval` 设置空闲轮询间隔
 - `--max-attempts` 控制失败重试次数
 - 上传/下载处理器通过线程执行官方 CLI，并解析其进度条输出，实时写入任务进度
-- 运行中的 `pk jobs cancel` 会终止对应的 CLI 子进程，任务状态保持 `cancelled`
-- Cron 定时任务通过 `pk cron` 管理，配置保存在同一个 SQLite 数据库
+- 运行中的 `pk job cancel` 会终止对应的 CLI 子进程，任务状态保持 `cancelled`
+- Cron 定时任务通过 `pk job cron` 管理，配置保存在同一个 SQLite 数据库
 
 ### 本地批量压缩（7-Zip）
 
@@ -238,28 +238,28 @@ pk compress submit ./raw_dir -v 500m -p <folderID> --delete-source
 添加调度（Cron 表达式使用 UTC）：
 
 ```bash
-pk cron add daily-upload --cron "0 3 * * *" --kind upload --path ./movie.mp4 -p <folderID>
+pk job cron add daily-upload --cron "0 3 * * *" --kind upload --path ./movie.mp4 -p <folderID>
 ```
 
 ```bash
-pk cron add nightly-download --cron "30 1 * * *" --kind download --file-id <fileID> -o ./downloads/movie.mp4
+pk job cron add nightly-download --cron "30 1 * * *" --kind download --file-id <fileID> -o ./downloads/movie.mp4
 ```
 
 列出与删除：
 
 ```bash
-pk cron ls
+pk job cron ls
 ```
 
 ```bash
-pk cron rm daily-upload
+pk job cron rm daily-upload
 ```
 
 - 调度配置保存在 `data/pikpak.db` 的 `schedules` 表
-- `pk worker` 启动时加载所有已启用的调度；新增或删除后需重启 Worker
+- `pk server worker` 启动时加载所有已启用的调度；新增或删除后需重启 Worker
 - 触发后生成普通待处理 Job，由 Worker 按现有重试和取消机制执行
 - Worker 停机期间错过的触发不会补跑，只会在下一个匹配时间执行
-- `pk worker --once` 只处理当前任务，不加载 Cron 调度
+- `pk server worker --once` 只处理当前任务，不加载 Cron 调度
 
 ### 最小 HTTP API
 
@@ -270,7 +270,7 @@ export PIKPAK_AUTOMATION_API_KEY=change-me
 ```
 
 ```bash
-pk api
+pk server api
 ```
 
 默认绑定 `127.0.0.1:8000`，可用 `--host` / `--port` 覆盖。所有 `/api/v1/*` 请求需要 `X-API-Key` 头：
@@ -287,11 +287,15 @@ curl -H "X-API-Key: change-me" http://127.0.0.1:8000/api/v1/jobs
 | GET | `/api/v1/jobs/{id}` | 查询任务状态与进度 |
 | POST | `/api/v1/jobs/{id}/cancel` | 取消任务；已结束返回 409 |
 
-- API 只负责提交与查询，任务仍由 `pk worker` 执行
-- 未配置 `api_key` 时受保护接口返回 503，`pk api` 拒绝启动
+- API 只负责提交与查询，任务仍由 `pk server worker` 执行
+- 未配置 `api_key` 时受保护接口返回 503，`pk server api` 拒绝启动
 - 不做 HTTP 文件上传；上传路径是 Worker 所在机器的本地路径
 
-`pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。`status`、`ls`、`upload`、`download`、`mkdir`、`mv`、`cp`、`rm` 均支持 `--json`；`task`、`share`、`cron` 子命令也支持 `--json`，`jobs` 子命令除 `watch` 外同样支持。
+`pk` 与 `pikpak-automation` 两个命令等价，后者为长别名。
+
+命令分组：`pk login/status`、`pk file`（文件管理，含 `trash`）、`pk task`、`pk share`、`pk catalog`、`pk compress`、`pk job`（异步任务，含 `cron`）、`pk server`（`worker/api/serve`）、`pk profile`。旧写法（`pk ls`、`pk worker`、`pk jobs`、`pk cron`、`pk trash` 等）仍可用，但已在 `--help` 中隐藏。
+
+`status`、`file` 下的 `ls/upload/download/mkdir/mv/cp/rm` 均支持 `--json`；`task`、`share`、`job cron` 子命令也支持 `--json`，`job` 子命令除 `watch` 外同样支持。
 
 <a id="roadmap"></a>
 ## 后续计划
@@ -316,7 +320,7 @@ P4 本地批量压缩（7-Zip）与自动上传流水线已于 2026-11-29 完成
 
 | 优先级 | 任务 | 目标与验收 |
 |---|---|---|
-| 待验收 | `pk api` 真机 HTTP 接口端到端验收 | 启动 `pk api` 验证任务提交（含 `compress`/`catalog_sync`）与 `/api/v1/catalog/*` 查询 |
+| 待验收 | `pk server api` 真机 HTTP 接口端到端验收 | 启动 `pk server api` 验证任务提交（含 `compress`/`catalog_sync`）与 `/api/v1/catalog/*` 查询 |
 
 ### 暂不做
 
@@ -330,7 +334,7 @@ P4 本地批量压缩（7-Zip）与自动上传流水线已于 2026-11-29 完成
 1. 阅读 [项目知识库](docs/project-knowledge-base.md)
 2. `git status` 确认工作区干净
 3. 运行 `pytest -q`、`ruff check .`、`mypy`
-4. 涉及真实云端操作时，先创建临时测试目录，结束后用 `pk rm` 移入回收站
+4. 涉及真实云端操作时，先创建临时测试目录，结束后用 `pk file rm` 移入回收站
 
 ## 配置
 
@@ -349,7 +353,7 @@ PIKPAK_AUTOMATION_API_KEY=change-me
 PIKPAK_AUTOMATION_COMPRESS_PASSWORD=your-secret
 ```
 
-`api_key` 只在运行 `pk api` 时需要，缺失时 API 受保护接口返回 503；`api_key` 与 `compress_password` 等敏感项建议放在 `.env` 或环境变量中，避免明文写入 YAML。
+`api_key` 只在运行 `pk server api` 时需要，缺失时 API 受保护接口返回 503；`api_key` 与 `compress_password` 等敏感项建议放在 `.env` 或环境变量中，避免明文写入 YAML。
 
 运行时日志写入 `data/logs/app.log`，`data/` 与 `downloads/` 已加入 `.gitignore`。
 
@@ -421,12 +425,12 @@ python -m venv /tmp/pkg-check && /tmp/pkg-check/bin/pip install dist/*.whl && /t
 
 ## Web UI（本机控制台）
 
-通过 `pk serve` 可一键启动只在本机（`127.0.0.1:8765`）监听的 Web 控制台，并内嵌异步 Worker 与 Cron 调度：
+通过 `pk server serve` 可一键启动只在本机（`127.0.0.1:8765`）监听的 Web 控制台，并内嵌异步 Worker 与 Cron 调度：
 
 ```bash
-pk serve
+pk server serve
 # 仅启动 Web UI，不启动内嵌 Worker 且不自动打开浏览器：
-pk serve --port 8765 --no-browser --no-worker
+pk server serve --port 8765 --no-browser --no-worker
 ```
 
 - **文件浏览（`/`）**：逐层浏览云盘目录、面包屑导航、新建文件夹、重命名、批量删除、提交下载任务及填写本机路径提交上传任务。

@@ -99,7 +99,7 @@
 
 说明：
 
-- `pk jobs` 的提交/查询/取消是任务管理操作，直接使用 `JobRepository`。
+- `pk job` 的提交/查询/取消是任务管理操作，直接使用 `JobRepository`。
 - 任务执行通过 handler 调用 `TransferService`，不绕过服务层。
 
 ### 4. 适配与存储层（Adapter & Storage Layer）
@@ -180,7 +180,7 @@ cli/worker -> tasks/JobScheduler -> TaskManager.submit
 
 ### 已存在的例外
 
-- `pk jobs`、`pk cron` 的管理操作直接使用 `JobRepository`，因为它们属于任务层自身的状态管理，不涉及 PikPak 业务规则。
+- `pk job`、`pk job cron` 的管理操作直接使用 `JobRepository`，因为它们属于任务层自身的状态管理，不涉及 PikPak 业务规则。
 - `cli/worker` 直接组装 `TaskManager`、handlers 和 `JobScheduler`，这是入口层对任务层的组合，不包含业务逻辑。
 
 ## 四、核心模块设计
@@ -292,13 +292,13 @@ running -> pending    (Worker 重启, recover_running)
 - `validate_cron` 在写入前校验表达式
 - 触发时调用 `TaskManager.submit` 生成普通 Job
 - 调度配置保存在 `schedules` 表
-- `pk worker` 启动时加载已启用的调度
+- `pk server worker` 启动时加载已启用的调度
 - 新增/删除调度后需要重启 Worker；停机期间错过的触发不补跑
-- `pk worker --once` 不加载 Cron 调度
+- `pk server worker --once` 不加载 Cron 调度
 
 ### 4.5 HTTP API
 
-- `pk api` 通过 uvicorn 启动 `create_app(settings)`，默认 `127.0.0.1:8000`
+- `pk server api` 通过 uvicorn 启动 `create_app(settings)`，默认 `127.0.0.1:8000`
 - 路由前缀 `/api/v1`，只做任务管理：
   - `POST /jobs`：提交 upload/download，返回 202
   - `GET /jobs`：按 `status`、`kind`、`limit` 列出
@@ -306,7 +306,7 @@ running -> pending    (Worker 重启, recover_running)
   - `POST /jobs/{id}/cancel`：取消 pending/running；已结束返回 409
   - `GET /health`：公开
 - 鉴权：`X-API-Key` 与 `Settings.api_key` 用 `secrets.compare_digest` 比较
-- 未配置 `api_key` 时受保护接口返回 503，`pk api` 拒绝启动
+- 未配置 `api_key` 时受保护接口返回 503，`pk server api` 拒绝启动
 - API 直接使用 `JobRepository` 提交任务，执行仍由 Worker 完成
 - 不做 HTTP 文件上传；不做文件、分享、传输接口
 
@@ -347,7 +347,7 @@ running -> pending    (Worker 重启, recover_running)
 
 ### 5.1 同步文件操作
 
-1. 用户执行 `pk ls`、`pk upload`、`pk download` 等命令。
+1. 用户执行 `pk file ls`、`pk file upload`、`pk file download` 等命令。
 2. 入口层校验参数，调用对应服务。
 3. 服务通过 `PikPakClient` 组装官方 CLI 参数。
 4. `CommandExecutor` 启动子进程，读取 JSON 或纯文本输出。
@@ -356,8 +356,8 @@ running -> pending    (Worker 重启, recover_running)
 
 ### 5.2 异步上传/下载 Job
 
-1. `pk jobs upload` / `pk jobs download` 将任务写入 `jobs` 表，状态为 pending。
-2. `pk worker` 启动 `TaskManager`，创建 Worker 循环。
+1. `pk job upload` / `pk job download` 将任务写入 `jobs` 表，状态为 pending。
+2. `pk server worker` 启动 `TaskManager`，创建 Worker 循环。
 3. Worker 调用 `claim_next` 原子领取任务，状态变为 running。
 4. 根据 `kind` 找到 handler，执行上传或下载。
 5. handler 通过 `asyncio.to_thread` 调用流式 `TransferService`，消费 `CommandStream`。
@@ -367,8 +367,8 @@ running -> pending    (Worker 重启, recover_running)
 
 ### 5.3 Cron 定时任务
 
-1. `pk cron add` 校验 Cron 表达式，将调度写入 `schedules` 表。
-2. `pk worker` 启动时读取所有 enabled 调度。
+1. `pk job cron add` 校验 Cron 表达式，将调度写入 `schedules` 表。
+2. `pk server worker` 启动时读取所有 enabled 调度。
 3. 为每个调度注册 APScheduler 任务，启动调度器。
 4. 到点触发时调用 `TaskManager.submit`，生成 pending Job。
 5. Worker 按普通异步任务流程执行。
@@ -403,7 +403,7 @@ running -> pending    (Worker 重启, recover_running)
 | loguru | 日志 | 控制台 + 文件轮转 |
 | pydantic-settings | 配置 | YAML + 环境变量 |
 | pytest / ruff / mypy | 质量保障 | 单元测试、lint、类型检查 |
-| FastAPI / uvicorn | 最小 HTTP API | `pk api` 启动，任务提交/查询/取消 |
+| FastAPI / uvicorn | 最小 HTTP API | `pk server api` 启动，任务提交/查询/取消 |
 | httpx | 预留 | 当前未用于 PikPak 调用；测试经 starlette TestClient 使用 |
 
 ## 七、扩展开发规范
@@ -426,7 +426,7 @@ running -> pending    (Worker 重启, recover_running)
 ### 新增 Cron 调度类型
 
 1. 确认 payload 能被现有 handler 消费。
-2. 在 `pk cron add` 增加参数或 payload 构造逻辑。
+2. 在 `pk job cron add` 增加参数或 payload 构造逻辑。
 3. 使用 `validate_cron` 校验表达式。
 4. 确认 Worker 启动加载逻辑无需修改。
 

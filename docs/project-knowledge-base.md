@@ -30,24 +30,24 @@
 
 - 官方 CLI 适配层：`CommandExecutor`、`PikPakClient`、Pydantic 数据模型
 - 设备码登录：`AuthService`、`pk login`、`pk status`
-- 文件操作：`ls`（含 `--short`/`--id-only`）、`find`、`tree`、`du`、`sync`、`upload`、`download`、`mkdir`（含 `--parents`）、`mv`、`cp`、`rm`（支持原生 ID、`/` 开头路径解析与通配符匹配）、`pk trash ls/restore`
+- 文件操作：`ls`（含 `--short`/`--id-only`）、`find`、`tree`、`du`、`sync`、`upload`、`download`、`mkdir`（含 `--parents`）、`mv`、`cp`、`rm`（支持原生 ID、`/` 开头路径解析与通配符匹配）、`pk file trash ls/restore`
 - 云下载任务：`pk task add/ls/get/watch/rm`
 - 分享管理：`pk share create/ls/get/restore/rm/history`
-- 本地异步任务：`pk jobs`、`pk worker`
+- 本地异步任务：`pk job`、`pk server worker`
 - SQLite 持久化、失败重试、取消、进程重启恢复
-- Cron 定时任务：`pk cron add/ls/rm`，Worker 启动时加载已启用调度
+- Cron 定时任务：`pk job cron add/ls/rm`，Worker 启动时加载已启用调度
 - 细粒度上传/下载进度：解析官方 CLI 进度条，实时写入 Job，取消时终止子进程
-- 最小 HTTP API：`pk api`，health + 任务提交/查询/取消（含 `upload`/`download`/`compress`/`catalog_sync`）+ `/api/v1/catalog/*` 本地索引查询，API Key 认证
+- 最小 HTTP API：`pk server api`，health + 任务提交/查询/取消（含 `upload`/`download`/`compress`/`catalog_sync`）+ `/api/v1/catalog/*` 本地索引查询，API Key 认证
 - 多账号 profile：`pk --profile <name>`、`pk profile ls/rm`，通过 `PIKPAK_DIR` 隔离凭证（2026-11-29 已完成双账号真机隔离验收）
 - 本地 7z 批量压缩流水线：`pk compress run/submit`，`7z t` 校验、派生上传与安全删源（2026-11-29 已完成压缩 + 上传真机端到端验收）
 - 云盘本地索引库：`pk catalog sync/search/tree/show/check-url/dupes/stats`，冷热分离双表（`cloud_nodes` + `cloud_file_details`）+ SQLite FTS5 全文检索 + 指数退避重试
-- 文件详情与重命名：`pk get`（支持 `--raw`）与 `pk rename`（支持 `/路径`）
+- 文件详情与重命名：`pk file get`（支持 `--raw`）与 `pk file rename`（支持 `/路径`）
 - 真实异步上传/下载验收（2026-11-14）
 - 配置、loguru 日志、pytest/ruff/mypy
 
 ### 规划中
 
-- 启动 `pk api` 进行真机 HTTP 接口端到端验收
+- 启动 `pk server api` 进行真机 HTTP 接口端到端验收
 
 ### 当前基线
 
@@ -117,7 +117,7 @@ HTTP API (api/app.py)
     -> storage/JobRepository -> SQLite
 ```
 
-API 只提交与查询任务；任务执行仍由 `pk worker` 通过 `TaskManager` + handlers 完成。
+API 只提交与查询任务；任务执行仍由 `pk server worker` 通过 `TaskManager` + handlers 完成。
 
 依赖原则：
 
@@ -127,7 +127,7 @@ API 只提交与查询任务；任务执行仍由 `pk worker` 通过 `TaskManage
 - core 不依赖业务模块。
 - 适配层负责第三方差异，业务层负责编排。
 
-> 注：`pk jobs` 的提交/查询直接使用 `JobRepository`，因为这些是任务层的管理操作；任务执行通过 `TaskManager` + handlers 走 services。
+> 注：`pk job` 的提交/查询直接使用 `JobRepository`，因为这些是任务层的管理操作；任务执行通过 `TaskManager` + handlers 走 services。
 
 <a id="design"></a>
 ## 4. 关键设计
@@ -234,9 +234,9 @@ API 只提交与查询任务；任务执行仍由 `pk worker` 通过 `TaskManage
 - `validate_cron` 在写入前校验表达式
 - 触发时调用 `TaskManager.submit` 生成普通 Job
 - 调度配置持久化在 SQLite `schedules` 表
-- `pk cron add/ls/rm` 管理配置；`pk worker` 启动时加载已启用的调度
+- `pk job cron add/ls/rm` 管理配置；`pk server worker` 启动时加载已启用的调度
 - 新增或删除调度后需要重启 Worker 才会生效
-- `pk worker --once` 不加载 Cron 调度
+- `pk server worker --once` 不加载 Cron 调度
 
 ### 4.6 CLI 结构
 
@@ -263,7 +263,7 @@ API 只提交与查询任务；任务执行仍由 `pk worker` 通过 `TaskManage
 
 ### 4.8 最小 HTTP API
 
-- `pk api [--host] [--port]` 用 uvicorn 启动 `api.create_app(settings)`，默认 `127.0.0.1:8000`。
+- `pk server api [--host] [--port]` 用 uvicorn 启动 `api.create_app(settings)`，默认 `127.0.0.1:8000`。
 - 路由前缀 `/api/v1`，只操作任务：
   - `POST /jobs`：提交 upload/download，返回 202 + `JobInfo`
   - `GET /jobs`：按 `status`、`kind`、`limit` 列出
@@ -271,10 +271,10 @@ API 只提交与查询任务；任务执行仍由 `pk worker` 通过 `TaskManage
   - `POST /jobs/{id}/cancel`：取消 pending/running；已结束返回 409
   - `GET /health`：公开，不返回账号或任务信息
 - 鉴权：`X-API-Key` 与 `Settings.api_key` 用 `secrets.compare_digest` 比较。
-- 未配置 `api_key` 时受保护接口返回 503，`pk api` 拒绝启动，属于失败关闭。
-- 数据库随 lifespan 初始化与释放；API 不执行任务，任务仍由 `pk worker` 消费。
+- 未配置 `api_key` 时受保护接口返回 503，`pk server api` 拒绝启动，属于失败关闭。
+- 数据库随 lifespan 初始化与释放；API 不执行任务，任务仍由 `pk server worker` 消费。
 - 不做 HTTP 文件上传；`payload.path` 是 Worker 所在机器的本地路径。
-- 路由通过 `JobRepository` 提交/查询，与 `pk jobs` 的管理语义一致。
+- 路由通过 `JobRepository` 提交/查询，与 `pk job` 的管理语义一致。
 
 <a id="cli-map"></a>
 ## 5. CLI 命令地图
@@ -283,19 +283,19 @@ API 只提交与查询任务；任务执行仍由 `pk worker` 通过 `TaskManage
 |---|---|---|
 | `pk login` | - | 设备码登录 |
 | `pk status` | - | 登录状态与账号信息 |
-| `pk ls` | - | 列目录 |
-| `pk upload` | - | 上传 |
-| `pk download` | - | 下载 |
-| `pk mkdir` | - | 创建文件夹 |
-| `pk mv` | - | 移动 |
-| `pk cp` | - | 复制 |
-| `pk rm` | - | 移入回收站 |
+| `pk file ls` | - | 列目录 |
+| `pk file upload` | - | 上传 |
+| `pk file download` | - | 下载 |
+| `pk file mkdir` | - | 创建文件夹 |
+| `pk file mv` | - | 移动 |
+| `pk file cp` | - | 复制 |
+| `pk file rm` | - | 移入回收站 |
 | `pk task` | `add/ls/get/watch/rm` | 云下载任务 |
 | `pk share` | `create/ls/get/restore/rm/history` | 分享管理 |
-| `pk jobs` | `upload/download/ls/get/cancel/watch` | 本地异步任务 |
-| `pk cron` | `add/ls/rm` | Cron 定时任务 |
-| `pk worker` | - | 启动 Worker 和 Cron 调度，支持 `--workers/--once/--poll-interval` |
-| `pk api` | - | 启动最小 HTTP API，支持 `--host/--port` |
+| `pk job` | `upload/download/ls/get/cancel/watch` | 本地异步任务 |
+| `pk job cron` | `add/ls/rm` | Cron 定时任务 |
+| `pk server worker` | - | 启动 Worker 和 Cron 调度，支持 `--workers/--once/--poll-interval` |
+| `pk server api` | - | 启动最小 HTTP API，支持 `--host/--port` |
 
 <a id="job-state"></a>
 ## 6. Job 状态机
@@ -330,8 +330,8 @@ running -> pending    (Worker 重启, recover_running)
 | `database_url` | `sqlite+aiosqlite:///data/pikpak.db` | 任务数据库 |
 | `pikpak_cli_path` | `None` | 官方 CLI 路径 |
 | `pikpak_timeout` | `60` | 单次命令超时秒数 |
-| `api_host` | `127.0.0.1` | `pk api` 绑定地址 |
-| `api_port` | `8000` | `pk api` 监听端口 |
+| `api_host` | `127.0.0.1` | `pk server api` 绑定地址 |
+| `api_port` | `8000` | `pk server api` 监听端口 |
 | `api_key` | `None` | HTTP API 的 `X-API-Key`；未设置时 API 拒绝服务 |
 | `worker_concurrency` | `2` | Worker 默认并发数 |
 | `profiles_dir` | `None` | 多账号 profile 根目录，未设置时为 `<data_dir>/profiles` |
@@ -434,12 +434,12 @@ mypy
 
 1. `pk login`，在浏览器完成授权。
 2. `pk status` 确认 `logged_in=true`。
-3. 创建两个临时目录：`pk mkdir pk-e2e-<时间戳>-a`、`-b`。
-4. 上传两个内容不同的临时文件到目录 A：`pk upload <file> -p <folderID> -w`。
-5. `pk ls <folderA> --type file --json` 确认文件。
-6. 下载其中一个文件并比较内容：`pk download <fileID> -o <path>`。
-7. `pk cp <fileA> <folderB>`，`pk mv <fileB> <folderB>`，确认两个目录的文件分布。
-8. `pk rm <fileIDs...>`，再 `pk rm <folderA> <folderB>` 清理测试目录。
+3. 创建两个临时目录：`pk file mkdir pk-e2e-<时间戳>-a`、`-b`。
+4. 上传两个内容不同的临时文件到目录 A：`pk file upload <file> -p <folderID> -w`。
+5. `pk file ls <folderA> --type file --json` 确认文件。
+6. 下载其中一个文件并比较内容：`pk file download <fileID> -o <path>`。
+7. `pk file cp <fileA> <folderB>`，`pk file mv <fileB> <folderB>`，确认两个目录的文件分布。
+8. `pk file rm <fileIDs...>`，再 `pk file rm <folderA> <folderB>` 清理测试目录。
 9. 确认根目录没有 `pk-e2e-*` 残留。
 
 本地已有验收脚本：
@@ -460,9 +460,9 @@ P0 异步验收结果（2026-11-14）：
 P2 真机验收结果（2026-11-27）：
 
 - 异步上传（10 MB）与下载（SHA-256 一致）均从 `pending` 进入 `succeeded`
-- 运行中 `pk jobs cancel` 成功终止 `pikpak.exe` 子进程，任务保持 `cancelled`
+- 运行中 `pk job cancel` 成功终止 `pikpak.exe` 子进程，任务保持 `cancelled`
 - 无效 `file_id` 按 `--max-attempts 2` 重试后进入 `failed` 并保留 `error`
-- `pk api` 联调：`/health` 200、鉴权 401、提交 202、已结束取消 409 均符合预期
+- `pk server api` 联调：`/health` 200、鉴权 401、提交 202、已结束取消 409 均符合预期
 - 真机进度说明：`upload_stream` / `download_stream` 通过 `execute_stream(..., pty=True)` 使用伪终端（Windows `pywinpty` ConPTY / Unix `pty`），已实测可实时采集官方 `pikpak.exe v0.6.0` 进度条百分比；测试目录已移入回收站
 
 真实验收注意：
@@ -483,7 +483,7 @@ P2 真机验收结果（2026-11-27）：
 - 单账号：官方 CLI 凭证按操作系统用户隔离；多账号需要按 `PIKPAK_DIR` 做 profile。
 - 文件 SQLite 已启用 WAL 模式与 5 秒 `busy_timeout`，`Database.init()` 使用 `BEGIN IMMEDIATE` 避免多进程并发建表竞争。
 - 没有 Alembic 迁移；表结构变更需要手动迁移或重建数据库。
-- Cron 配置修改后需要重启 `pk worker` 才会生效；已支持 `enable`/`disable` 与下次执行时间展示。
+- Cron 配置修改后需要重启 `pk server worker` 才会生效；已支持 `enable`/`disable` 与下次执行时间展示。
 - Cron 表达式固定使用 UTC，暂不支持按调度指定时区。
 - Worker 停机期间错过的 Cron 触发不会补跑，只会在下一个匹配时间执行。
 - 失败重试已支持指数退避（默认基数 2s、上限 60s，`run_once` 保持立即重试）。
