@@ -170,8 +170,20 @@ class CliTests(unittest.TestCase):
             self.assertIn(command, result.output)
 
         file_help = runner.invoke(app, ["file", "--help"]).output
-        for command in ("ls", "find", "tree", "du", "sync", "upload", "download",
-                        "mkdir", "mv", "cp", "rm", "trash"):
+        for command in (
+            "ls",
+            "find",
+            "tree",
+            "du",
+            "sync",
+            "upload",
+            "download",
+            "mkdir",
+            "mv",
+            "cp",
+            "rm",
+            "trash",
+        ):
             self.assertIn(command, file_help)
         server_help = runner.invoke(app, ["server", "--help"]).output
         for command in ("worker", "api", "serve"):

@@ -65,7 +65,9 @@ jobs_app.add_typer(cron_app, name="cron")
 app.add_typer(jobs_app, name="job")
 
 # server: 常驻进程 (worker/api/serve)
-server_app = typer.Typer(name="server", help="常驻服务：worker / api / serve。", no_args_is_help=True)
+server_app = typer.Typer(
+    name="server", help="常驻服务：worker / api / serve。", no_args_is_help=True
+)
 runtime.register(server_app)
 app.add_typer(server_app, name="server")
 

@@ -92,6 +92,17 @@ class CatalogStats:
 
 
 @dataclass(frozen=True, slots=True)
+class FolderStat:
+    """某个目录(如作者/模特文件夹)下的文件汇总."""
+
+    path: str
+    name: str
+    files: int
+    total_bytes: int
+    last_modified: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class CatalogTreeRow:
     """用于组装本地目录树的轻量投影行（仅查窄表，不含 raw_data）."""
 
@@ -274,6 +285,7 @@ class CatalogRepository:
         profile: str = "default",
         kind: Literal["file", "folder"] | None = None,
         source_type: str | None = None,
+        under: str | None = None,
         min_size_bytes: int | None = None,
         max_size_bytes: int | None = None,
         min_duration: int | None = None,
@@ -285,6 +297,7 @@ class CatalogRepository:
         keyword = query.strip()
         if not keyword:
             raise ValueError("搜索关键词不能为空")
+        under_clause = _under_clause(under)
 
         fts_ids = await self._search_fts_ids(keyword, profile=profile, limit=limit * 4)
         if fts_ids:
@@ -303,6 +316,8 @@ class CatalogRepository:
                 stmt = stmt.where(CloudNode.kind == kind)
             if source_type is not None:
                 stmt = stmt.where(CloudFileDetail.source_type == source_type)
+            if under_clause is not None:
+                stmt = stmt.where(under_clause)
             if min_size_bytes is not None:
                 stmt = stmt.where(CloudNode.size_bytes >= min_size_bytes)
             if max_size_bytes is not None:
@@ -340,6 +355,8 @@ class CatalogRepository:
             stmt = stmt.where(CloudNode.kind == kind)
         if source_type is not None:
             stmt = stmt.where(CloudFileDetail.source_type == source_type)
+        if under_clause is not None:
+            stmt = stmt.where(under_clause)
         if min_size_bytes is not None:
             stmt = stmt.where(CloudNode.size_bytes >= min_size_bytes)
         if max_size_bytes is not None:
@@ -414,9 +431,11 @@ class CatalogRepository:
         *,
         by: Literal["hash", "source_url"] = "hash",
         profile: str = "default",
+        under: str | None = None,
     ) -> dict[str, list[CatalogRecord]]:
-        """查找同一 hash 或 source_url 存在多份的非空文件组."""
+        """查找同一 hash 或 source_url 存在多份的非空文件组(可限定目录范围)."""
         column = CloudFileDetail.hash if by == "hash" else CloudFileDetail.source_url
+        under_clause = _under_clause(under)
         dup_keys_stmt = (
             select(column)
             .join(
@@ -434,6 +453,8 @@ class CatalogRepository:
             .group_by(column)
             .having(func.count() > 1)
         )
+        if under_clause is not None:
+            dup_keys_stmt = dup_keys_stmt.where(under_clause)
         stmt = (
             select(CloudNode, CloudFileDetail)
             .join(
@@ -449,6 +470,8 @@ class CatalogRepository:
             )
             .order_by(column, CloudNode.path)
         )
+        if under_clause is not None:
+            stmt = stmt.where(under_clause)
         async with self._session_factory() as session:
             rows = (await session.execute(stmt)).all()
         grouped: dict[str, list[CatalogRecord]] = defaultdict(list)
@@ -457,6 +480,60 @@ class CatalogRepository:
             if key:
                 grouped[key].append(_pair_to_record(node, detail))
         return dict(grouped)
+
+    async def folder_stats(
+        self,
+        *,
+        profile: str = "default",
+        root_path: str = "/",
+        depth: int = 1,
+        include_trashed: bool = False,
+    ) -> list[FolderStat]:
+        """按 root_path 下第 depth 级子目录聚合文件数/大小/最近修改时间.
+
+        例如 root=/Pornhub, depth=1 即按"模特文件夹"统计; 直属 root 的文件归入 root 自身.
+        """
+        if depth < 1:
+            raise ValueError("depth 必须 >= 1")
+        root = _normalize_root(root_path)
+        stmt = (
+            select(CloudNode.path, CloudNode.size_bytes, CloudFileDetail.cloud_modified_at)
+            .outerjoin(
+                CloudFileDetail,
+                (CloudNode.profile == CloudFileDetail.profile)
+                & (CloudNode.id == CloudFileDetail.id),
+            )
+            .where(CloudNode.profile == profile, CloudNode.kind == "file")
+        )
+        if not include_trashed:
+            stmt = stmt.where(CloudNode.trashed.is_(False))
+        under_clause = _under_clause(root)
+        if under_clause is not None:
+            stmt = stmt.where(under_clause)
+        async with self._session_factory() as session:
+            rows = (await session.execute(stmt)).all()
+
+        prefix = "" if root == "/" else root
+        buckets: dict[str, list[Any]] = {}
+        for path, size, modified in rows:
+            rel = path[len(prefix) :].strip("/")
+            parts = rel.split("/")
+            key = root if len(parts) - 1 < depth else f"{prefix}/{'/'.join(parts[:depth])}"
+            bucket = buckets.setdefault(key, [0, 0, None])
+            bucket[0] += 1
+            bucket[1] += int(size or 0)
+            if modified is not None and (bucket[2] is None or modified > bucket[2]):
+                bucket[2] = modified
+        return [
+            FolderStat(
+                path=key,
+                name=key.rsplit("/", 1)[-1] or "/",
+                files=v[0],
+                total_bytes=v[1],
+                last_modified=v[2],
+            )
+            for key, v in buckets.items()
+        ]
 
     async def get_stats(self, *, profile: str = "default") -> CatalogStats:
         """统计指定 profile 的本地索引概况."""
@@ -708,6 +785,17 @@ def _normalize_root(root_path: str) -> str:
     if not stripped or stripped == "/":
         return "/"
     return "/" + stripped.strip("/")
+
+
+def _under_clause(root_path: str | None):
+    """构造 "路径位于 root 之下(含自身)" 的过滤条件, 根目录或为空返回 None."""
+    if root_path is None:
+        return None
+    root = _normalize_root(root_path)
+    if root == "/":
+        return None
+    escaped = _escape_like(root)
+    return or_(CloudNode.path == root, CloudNode.path.like(f"{escaped}/%", escape="\\"))
 
 
 def _escape_like(value: str) -> str:

@@ -111,6 +111,26 @@ class CatalogCliTests(unittest.TestCase):
                 self.assertEqual(stats_data["total_bytes"], 4096)
                 self.assertIsNotNone(stats_data["last_sync"])
 
+                folder_res = runner.invoke(
+                    app, ["catalog", "stats", "--by-folder", "--under", "/", "--json"]
+                )
+                self.assertEqual(folder_res.exit_code, 0, folder_res.output)
+                folder_data = json.loads(folder_res.output)["/"]
+                self.assertEqual(folder_data[0]["path"], "/Pornhub")
+                self.assertEqual(folder_data[0]["files"], 2)
+                folder_text = runner.invoke(app, ["catalog", "stats", "--by-folder"])
+                self.assertEqual(folder_text.exit_code, 0, folder_text.output)
+                self.assertIn("Pornhub", folder_text.output)
+
+                under_res = runner.invoke(
+                    app, ["catalog", "search", "mp4", "--under", "/Pornhub", "--json"]
+                )
+                self.assertEqual(len(json.loads(under_res.output)), 2)
+                dupes_under = runner.invoke(
+                    app, ["catalog", "dupes", "--under", "/Nowhere", "--json"]
+                )
+                self.assertEqual(json.loads(dupes_under.output), {})
+
                 show_res = runner.invoke(app, ["catalog", "show", "/Pornhub/a.mp4", "--raw"])
                 self.assertEqual(show_res.exit_code, 0, show_res.output)
                 show_raw = json.loads(show_res.output)

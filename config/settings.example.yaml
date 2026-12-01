@@ -22,3 +22,8 @@ compress_level: 5
 # 密码建议通过环境变量 PIKPAK_AUTOMATION_COMPRESS_PASSWORD 设置, 避免写入明文文件
 # compress_password:
 compress_delete_source: false
+
+# 平台根目录(目录结构 /<平台>/<作者>/<视频>), pk catalog stats --by-folder 缺省按这些根目录汇总
+# library_roots:
+#   - /Pornhub
+#   - /YouTube

@@ -418,6 +418,72 @@ class CatalogServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resumed.scanned_files, 1)
         self.assertEqual(client.list_files.call_count, 5)
 
+    async def _sync_library(self) -> CatalogService:
+        client = MagicMock(spec=PikPakClient)
+        folder = "drive#folder"
+        client.list_files.side_effect = [
+            FilePage(
+                files=[
+                    _raw_item("d1", "Pornhub", kind=folder, size=None),
+                    _raw_item("d2", "YouTube", kind=folder, size=None),
+                ]
+            ),
+            FilePage(
+                files=[
+                    _raw_item("d3", "model-a", kind=folder, size=None, parent_id="d1"),
+                    _raw_item("d4", "model-b", kind=folder, size=None, parent_id="d1"),
+                    _raw_item("x", "loose.mp4", parent_id="d1", size="10"),
+                ]
+            ),
+            FilePage(files=[_raw_item("y1", "yt.mp4", parent_id="d2", size="500")]),
+            FilePage(
+                files=[
+                    _raw_item("a1", "a1.mp4", parent_id="d3", size="1000", file_hash="H"),
+                    _raw_item("a2", "a2.mp4", parent_id="d3", size="2000"),
+                ]
+            ),
+            FilePage(files=[_raw_item("b1", "b1.mp4", parent_id="d4", size="300", file_hash="H")]),
+        ]
+        service = CatalogService(self.repo, client)
+        await service.sync()
+        return service
+
+    async def test_folder_stats_by_author_depth_and_sort(self):
+        service = await self._sync_library()
+
+        authors = await service.folder_stats("/Pornhub", sort="size")
+        self.assertEqual(
+            [(x.name, x.files, x.total_bytes) for x in authors],
+            [("model-a", 2, 3000), ("model-b", 1, 300), ("Pornhub", 1, 10)],
+        )
+        self.assertEqual(authors[0].path, "/Pornhub/model-a")
+        self.assertEqual(authors[2].path, "/Pornhub")  # 直属文件归入根目录自身
+
+        by_name = await service.folder_stats("/Pornhub", sort="name", top=2)
+        self.assertEqual([x.name for x in by_name], ["model-a", "model-b"])
+        by_count = await service.folder_stats("/Pornhub", sort="count", top=1)
+        self.assertEqual(by_count[0].name, "model-a")
+
+        top_level = await service.folder_stats("/", depth=1)
+        self.assertEqual({x.path for x in top_level}, {"/Pornhub", "/YouTube"})
+        deep = await service.folder_stats("/", depth=2)
+        self.assertIn("/Pornhub/model-a", {x.path for x in deep})
+        with self.assertRaises(ValueError):
+            await service.folder_stats("/", depth=0)
+
+    async def test_under_scopes_search_and_dupes(self):
+        service = await self._sync_library()
+
+        hits = await service.search("mp4", under="/Pornhub/model-a")
+        self.assertEqual(sorted(x.id for x in hits), ["a1", "a2"])
+        self.assertEqual(len(await service.search("mp4", under="/Pornhub")), 4)
+        # 前缀不应误匹配同名前缀目录
+        self.assertEqual(await service.search("mp4", under="/Pornhub/model"), [])
+
+        self.assertEqual(len(await service.find_duplicates()), 1)
+        self.assertEqual(len(await service.find_duplicates(under="/Pornhub")), 1)
+        self.assertEqual(await service.find_duplicates(under="/Pornhub/model-a"), {})
+
 
 if __name__ == "__main__":
     unittest.main()

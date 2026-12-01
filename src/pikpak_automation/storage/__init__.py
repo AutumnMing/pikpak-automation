@@ -6,6 +6,7 @@ from .catalog_repository import (
     CatalogRepository,
     CatalogStats,
     CatalogTreeRow,
+    FolderStat,
 )
 from .database import Database
 from .models import Base, CloudFile, CloudFileDetail, CloudNode, Job, Schedule, SyncRun, utcnow
@@ -22,6 +23,7 @@ __all__ = [
     "CloudFileDetail",
     "CloudNode",
     "Database",
+    "FolderStat",
     "Job",
     "JobRepository",
     "Schedule",

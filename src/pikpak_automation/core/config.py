@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     api_port: int = 8000
     api_key: str | None = None
     worker_concurrency: int = 2
+    library_roots: list[str] = []
     sevenzip_path: str | None = None
     compress_format: str = "7z"
     compress_level: int = 5

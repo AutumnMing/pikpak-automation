@@ -79,6 +79,10 @@ def catalog_search(
         Literal["url", "magnet", "share", "upload"] | None,
         typer.Option("--source-type", help="按来源过滤：url / magnet / share / upload"),
     ] = None,
+    under: Annotated[
+        str | None,
+        typer.Option("--under", help="只在该云端目录之下搜索，如 /YouTube/某UP主"),
+    ] = None,
     min_size: Annotated[
         str | None,
         typer.Option("--min-size", help="最小文件大小，例如 500MB / 1GB"),
@@ -111,6 +115,7 @@ def catalog_search(
                     profile=profile,
                     kind=kind,
                     source_type=source_type,
+                    under=under,
                     min_size_bytes=min_size_bytes,
                     min_duration=min_duration,
                     min_height=min_height,
@@ -186,6 +191,10 @@ def catalog_dupes(
         Literal["hash", "source_url"],
         typer.Option("--by", help="查重维度：hash 或 source_url"),
     ] = "hash",
+    under: Annotated[
+        str | None,
+        typer.Option("--under", help="只在该云端目录之下查重，如 /Pornhub"),
+    ] = None,
     json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
 ) -> None:
     """在本地索引库中查找重复文件。"""
@@ -195,7 +204,9 @@ def catalog_dupes(
 
         async def _run() -> dict[str, list[CatalogRecord]]:
             async with common.catalog_repository(settings) as repo:
-                return await CatalogService(repo).find_duplicates(by=by, profile=profile)
+                return await CatalogService(repo).find_duplicates(
+                    by=by, profile=profile, under=under
+                )
 
         groups = asyncio.run(_run())
         if json_output:
@@ -214,14 +225,87 @@ def catalog_dupes(
                 typer.echo(f"  {item.id}  {format_bytes(item.size_bytes):>10}  {item.path}")
 
 
+def _print_folder_stats(settings, profile, *, roots, depth, sort, top, json_output) -> None:
+    async def _run():
+        out = {}
+        async with common.catalog_repository(settings) as repo:
+            service = CatalogService(repo)
+            for root in roots:
+                out[root] = await service.folder_stats(
+                    root, depth=depth, sort=sort, top=top, profile=profile
+                )
+        return out
+
+    result = asyncio.run(_run())
+    if json_output:
+        payload = {
+            root: [
+                {
+                    "path": f.path,
+                    "name": f.name,
+                    "files": f.files,
+                    "total_bytes": f.total_bytes,
+                    "last_modified": f.last_modified.isoformat() if f.last_modified else None,
+                }
+                for f in items
+            ]
+            for root, items in result.items()
+        }
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    for root, items in result.items():
+        total_files = sum(f.files for f in items)
+        total_bytes = sum(f.total_bytes for f in items)
+        typer.echo(
+            f"{root}：{len(items)} 个目录，{total_files} 个文件，{format_bytes(total_bytes)}"
+        )
+        for f in items:
+            label = "(直属文件)" if f.path == root and len(items) > 1 else f.name
+            modified = f.last_modified.strftime("%Y-%m-%d") if f.last_modified else "-"
+            typer.echo(f"  {f.files:>6} 个  {format_bytes(f.total_bytes):>10}  {modified}  {label}")
+        if not items:
+            typer.echo("  （无数据，请先执行 pk catalog sync）")
+
+
 @catalog_app.command("stats")
 def catalog_stats(
+    by_folder: Annotated[
+        bool,
+        typer.Option("--by-folder", help="按子目录（如作者/模特文件夹）汇总文件数与大小"),
+    ] = False,
+    under: Annotated[
+        str | None,
+        typer.Option("--under", help="--by-folder 的统计根目录；缺省用 library_roots 或 /"),
+    ] = None,
+    depth: Annotated[
+        int,
+        typer.Option("--depth", min=1, help="--by-folder 的目录层级，1 为根目录下一级"),
+    ] = 1,
+    sort: Annotated[
+        Literal["size", "count", "name", "recent"],
+        typer.Option("--sort", help="--by-folder 排序：size / count / name / recent"),
+    ] = "size",
+    top: Annotated[
+        int | None,
+        typer.Option("--top", min=1, help="--by-folder 只显示前 N 项"),
+    ] = None,
     json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
 ) -> None:
     """查看本地索引库统计信息。"""
     with common.command_errors():
         settings = common.get_settings()
         profile = common.get_active_profile() or "default"
+        if by_folder:
+            _print_folder_stats(
+                settings,
+                profile,
+                roots=[under] if under else (list(settings.library_roots) or ["/"]),
+                depth=depth,
+                sort=sort,
+                top=top,
+                json_output=json_output,
+            )
+            return
 
         async def _run():
             async with common.catalog_repository(settings) as repo:

@@ -216,6 +216,21 @@ pk job watch <jobID>
 - 运行中的 `pk job cancel` 会终止对应的 CLI 子进程，任务状态保持 `cancelled`
 - Cron 定时任务通过 `pk job cron` 管理，配置保存在同一个 SQLite 数据库
 
+### 本地索引：按作者/文件夹维护
+
+适用于 `/<平台>/<作者>/<视频>` 的目录结构（如 `/Pornhub/<模特名>`、`/YouTube/<UP主>`）。平台和作者都是普通文件夹，无需程序识别域名。
+
+```bash
+pk catalog sync /Pornhub                                  # 先同步索引
+pk catalog stats --by-folder --under /Pornhub             # 按作者文件夹统计文件数/大小/最近更新
+pk catalog stats --by-folder --under /YouTube --sort count --top 20
+pk catalog stats --by-folder --depth 2                    # 统计第二级目录
+pk catalog search mp4 --under /Pornhub/某模特              # 限定目录搜索
+pk catalog dupes --under /Pornhub                         # 限定目录查重
+```
+
+`--sort` 可选 `size/count/name/recent`；`config/settings.yaml` 配置 `library_roots: [/Pornhub, /YouTube]` 后，`--by-folder` 不带 `--under` 时会逐个平台根目录汇总。
+
 ### 本地批量压缩（7-Zip）
 
 对源目录第一层的每个文件/子目录分别压缩（支持 `7z`/`zip`、压缩级别、分卷、`7z t` 校验、失败跳过重试与自动衔接上传）：

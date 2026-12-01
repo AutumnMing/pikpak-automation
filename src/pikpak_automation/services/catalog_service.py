@@ -20,6 +20,7 @@ from ..storage.catalog_repository import (
     CatalogRepository,
     CatalogStats,
     CatalogTreeRow,
+    FolderStat,
 )
 from ..storage.models import utcnow
 from .file_service import FileService, parse_size_bytes
@@ -214,6 +215,7 @@ class CatalogService:
         profile: str | None = None,
         kind: Literal["file", "folder"] | None = None,
         source_type: str | None = None,
+        under: str | None = None,
         min_size_bytes: int | None = None,
         max_size_bytes: int | None = None,
         min_duration: int | None = None,
@@ -227,6 +229,7 @@ class CatalogService:
             profile=profile or "default",
             kind=kind,
             source_type=source_type,
+            under=under,
             min_size_bytes=min_size_bytes,
             max_size_bytes=max_size_bytes,
             min_duration=min_duration,
@@ -254,12 +257,45 @@ class CatalogService:
         *,
         by: Literal["hash", "source_url"] = "hash",
         profile: str | None = None,
+        under: str | None = None,
     ) -> dict[str, list[CatalogRecord]]:
-        """查找本地索引库中存在重复的文件组."""
+        """查找本地索引库中存在重复的文件组(可限定目录范围)."""
         return await self._repo.find_duplicates(
             by=by,
             profile=profile or "default",
+            under=under,
         )
+
+    async def folder_stats(
+        self,
+        root: str = "/",
+        *,
+        depth: int = 1,
+        sort: Literal["size", "count", "name", "recent"] = "size",
+        top: int | None = None,
+        include_trashed: bool = False,
+        profile: str | None = None,
+    ) -> list[FolderStat]:
+        """按目录(作者/模特等)汇总文件数与大小并排序."""
+        items = await self._repo.folder_stats(
+            profile=profile or "default",
+            root_path=root,
+            depth=depth,
+            include_trashed=include_trashed,
+        )
+        epoch = datetime.min.replace(tzinfo=UTC)
+        keys = {
+            "size": (lambda x: x.total_bytes, True),
+            "count": (lambda x: x.files, True),
+            "name": (lambda x: x.name.lower(), False),
+            "recent": (lambda x: x.last_modified or epoch, True),
+        }
+        key, reverse = keys[sort]
+        try:
+            items.sort(key=key, reverse=reverse)
+        except TypeError:  # 时区混用兜底
+            items.sort(key=lambda x: x.total_bytes, reverse=True)
+        return items[:top] if top else items
 
     async def get_stats(self, *, profile: str | None = None) -> CatalogStats:
         """获取本地索引库统计概况."""
