@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Annotated
 
 import typer
 
 from ...services.cloud_task_service import CloudTaskService
+from ...services.library_service import AddOutcome, LibraryService
 from .. import common
 
 task_app = typer.Typer(
@@ -21,6 +23,16 @@ task_app = typer.Typer(
 def task_add(
     url: Annotated[str, typer.Argument(help="磁力或 HTTP/HTTPS 链接")],
     parent_id: Annotated[str, typer.Option("-p", "--parent", help="目标文件夹 ID")] = "",
+    to: Annotated[
+        str | None,
+        typer.Option("--to", help="目标云端目录路径（不存在则自动创建），如 /YouTube/某UP主"),
+    ] = None,
+    skip_existing: Annotated[
+        bool,
+        typer.Option(
+            "--skip-existing", help="本地索引中已有相同来源链接时跳过（需先 catalog sync）"
+        ),
+    ] = False,
     watch: Annotated[bool, typer.Option("-w", "--watch", help="创建后监控进度")] = False,
     json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
 ) -> None:
@@ -28,11 +40,29 @@ def task_add(
     with common.command_errors():
         if json_output and watch:
             raise ValueError("--json 与 --watch 不能同时使用")
-        service = CloudTaskService(common.build_client(common.get_settings()))
-        result = service.add(url, parent_id=parent_id)
-        if json_output:
-            typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
-            return
+        if to and parent_id:
+            raise ValueError("--to 与 -p/--parent 不能同时使用")
+        client = common.build_client(common.get_settings())
+        service = CloudTaskService(client)
+        if to or skip_existing:
+            outcome = _add_via_library(client, url, to=to, skip_existing=skip_existing)
+            if json_output:
+                typer.echo(json.dumps(outcome.to_dict(), ensure_ascii=False, indent=2))
+                return
+            if outcome.status == "skipped":
+                typer.secho(
+                    f"已跳过（索引中已存在）：{', '.join(outcome.existing)}",
+                    fg=typer.colors.YELLOW,
+                )
+                return
+            result = {"task_id": outcome.task_id, "file_name": outcome.file_name}
+            if outcome.folder:
+                typer.echo(f"目标目录：{outcome.folder}")
+        else:
+            result = service.add(url, parent_id=parent_id)
+            if json_output:
+                typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+                return
         task_id = str(result.get("task_id") or "")
         file_name = result.get("file_name")
         typer.secho(f"已添加任务：{task_id or '-'}", fg=typer.colors.GREEN)
@@ -132,6 +162,21 @@ def task_watch(
     with common.command_errors():
         service = CloudTaskService(common.build_client(common.get_settings()))
         _watch_task(service, task_id)
+
+
+def _add_via_library(client, url: str, *, to: str | None, skip_existing: bool) -> AddOutcome:
+    settings = common.get_settings()
+    profile = common.get_active_profile() or "default"
+
+    async def _run() -> AddOutcome:
+        if skip_existing:
+            async with common.catalog_repository(settings) as repo:
+                return await LibraryService(client, repo, profile=profile).add(
+                    url, to=to, skip_existing=True
+                )
+        return await LibraryService(client, profile=profile).add(url, to=to)
+
+    return asyncio.run(_run())
 
 
 def _watch_task(service: CloudTaskService, task_id: str) -> None:

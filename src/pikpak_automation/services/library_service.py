@@ -1,0 +1,113 @@
+"""资源库入库服务: 按 /<平台>/<作者> 目录归档云下载任务, 并可基于本地索引跳过重复链接."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from ..adapters.pikpak.client import PikPakClient
+from ..storage.catalog_repository import CatalogRepository
+from .cloud_task_service import CloudTaskService
+from .file_service import FileService
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class AddOutcome:
+    """单条链接的入库结果. status: added / skipped / failed."""
+
+    url: str
+    status: str
+    folder: str | None = None
+    folder_id: str | None = None
+    task_id: str | None = None
+    file_name: str | None = None
+    existing: list[str] = field(default_factory=list)
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def join_target(root: str | None, author: str | None) -> str | None:
+    """拼接 /<root>/<author> 目标路径; 二者皆空返回 None(下载到根目录)."""
+    segments = [seg for seg in ((root or "").strip("/"), (author or "").strip("/")) if seg]
+    if not segments:
+        return None
+    return "/" + "/".join(segments)
+
+
+class LibraryService:
+    """云下载入库: 自动创建目标目录 + 本地索引查重."""
+
+    def __init__(
+        self,
+        client: PikPakClient,
+        repo: CatalogRepository | None = None,
+        *,
+        profile: str = "default",
+    ) -> None:
+        self._files = FileService(client)
+        self._tasks = CloudTaskService(client)
+        self._repo = repo
+        self._profile = profile
+        self._folder_ids: dict[str, str] = {}
+
+    async def add(
+        self,
+        url: str,
+        *,
+        to: str | None = None,
+        skip_existing: bool = False,
+    ) -> AddOutcome:
+        """添加一条云下载任务; 目标目录不存在会自动创建. 失败时抛出异常."""
+        url = url.strip()
+        if not url:
+            raise ValueError("链接不能为空")
+        if skip_existing:
+            if self._repo is None:
+                raise ValueError("skip_existing 需要本地索引库")
+            hits = await self._repo.find_by_source_url(url, profile=self._profile)
+            if hits:
+                return AddOutcome(url=url, status="skipped", existing=[h.path for h in hits])
+
+        folder_id = await self._ensure_folder(to) if to else ""
+        result = await asyncio.to_thread(self._tasks.add, url, parent_id=folder_id)
+        return AddOutcome(
+            url=url,
+            status="added",
+            folder=to,
+            folder_id=folder_id or None,
+            task_id=str(result.get("task_id") or "") or None,
+            file_name=result.get("file_name"),
+        )
+
+    async def add_many(
+        self,
+        items: list[tuple[str, str | None]],
+        *,
+        skip_existing: bool = True,
+    ) -> list[AddOutcome]:
+        """批量入库, 单条失败不影响其余; 同一目录只解析/创建一次."""
+        outcomes: list[AddOutcome] = []
+        seen: set[str] = set()
+        for url, to in items:
+            key = url.strip()
+            if key in seen:
+                outcomes.append(AddOutcome(url=key, status="skipped", existing=["(本批次重复)"]))
+                continue
+            seen.add(key)
+            try:
+                outcomes.append(await self.add(url, to=to, skip_existing=skip_existing))
+            except Exception as exc:
+                logger.warning("入库失败: %s: %s", url, exc)
+                outcomes.append(AddOutcome(url=key, status="failed", folder=to, error=str(exc)))
+        return outcomes
+
+    async def _ensure_folder(self, path: str) -> str:
+        if path not in self._folder_ids:
+            self._folder_ids[path] = await asyncio.to_thread(self._files.ensure_folder_path, path)
+        return self._folder_ids[path]

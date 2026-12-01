@@ -231,6 +231,13 @@ pk catalog dupes --under /Pornhub                         # 限定目录查重
 
 `--sort` 可选 `size/count/name/recent`；`config/settings.yaml` 配置 `library_roots: [/Pornhub, /YouTube]` 后，`--by-folder` 不带 `--under` 时会逐个平台根目录汇总。
 
+云下载直接归档到作者目录（目录不存在自动创建），并可基于本地索引跳过已入库的链接：
+
+```bash
+pk task add <url> --to /YouTube/某UP主
+pk task add <url> --to /Pornhub/某模特 --skip-existing   # 索引中已有相同来源链接则跳过
+```
+
 ### 本地批量压缩（7-Zip）
 
 对源目录第一层的每个文件/子目录分别压缩（支持 `7z`/`zip`、压缩级别、分卷、`7z t` 校验、失败跳过重试与自动衔接上传）：
