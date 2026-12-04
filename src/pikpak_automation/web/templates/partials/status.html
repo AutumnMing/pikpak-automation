@@ -1,6 +1,7 @@
-<span>Profile: <code>{{ profile or "default" }}</code></span>
+<span class="status-pill">Profile: <code>{{ profile or "default" }}</code></span>
 {% if logged_in %}
-<span class="badge badge-ok">已登录</span>
+<span class="status-pill"><span class="status-dot online" aria-hidden="true"></span><span>已登录</span></span>
 {% else %}
-<span class="badge badge-err">未登录（请先在终端执行 <code>pk login</code>）</span>
+<span class="status-pill"><span class="status-dot offline" aria-hidden="true"></span><span>未登录（请先在终端执行 <code>pk login</code>）</span></span>
 {% endif %}
+<span class="badge badge-info" title="内嵌异步任务与定时调度器">Worker: 在线</span>

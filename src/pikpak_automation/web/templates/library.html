@@ -1,12 +1,18 @@
 {% extends "base.html" %}
 
 {% block title %}作者库 - PikPak 本机控制台{% endblock %}
+{% block page_title %}作者库（本地索引）{% endblock %}
 
 {% block content %}
 <section>
-  <h2>作者库（本地索引）</h2>
+  <div class="page-header">
+    <div>
+      <h2>作者库（本地索引）</h2>
+      <p class="page-subtitle">按目录聚合统计文件数量与体积，支持快速检索</p>
+    </div>
+  </div>
 
-  <nav aria-label="breadcrumb">
+  <nav class="breadcrumbs" aria-label="breadcrumb">
     <ul>
       {% for c in crumbs %}
       <li><a href="/library?root={{ c.path | urlencode }}&sort={{ sort }}&depth={{ depth }}">{{ c.name }}</a></li>
@@ -14,54 +20,64 @@
     </ul>
   </nav>
 
-  <form method="get" action="/library" class="toolbar-group">
-    <input type="text" name="root" value="{{ root }}" placeholder="/Pornhub" aria-label="根目录" />
-    <select name="sort" aria-label="排序">
-      {% for s in sorts %}
-      <option value="{{ s }}" {% if s == sort %}selected{% endif %}>{{ s }}</option>
-      {% endfor %}
-    </select>
-    <input type="number" name="depth" min="1" max="5" value="{{ depth }}" aria-label="层级" />
-    <input type="search" name="q" value="{{ q }}" placeholder="在此目录内搜索" aria-label="搜索" />
-    <button type="submit">查看</button>
+  <form method="get" action="/library" class="toolbar">
+    <div class="toolbar-group">
+      <input type="text" name="root" value="{{ root }}" placeholder="/Pornhub" aria-label="根目录" />
+      <select name="sort" aria-label="排序">
+        {% for s in sorts %}
+        <option value="{{ s }}" {% if s == sort %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+      <input type="number" name="depth" min="1" max="5" value="{{ depth }}" aria-label="层级" style="width: 72px;" />
+      <input type="search" name="q" value="{{ q }}" placeholder="在此目录内搜索" aria-label="搜索" />
+      <button type="submit">查看</button>
+    </div>
   </form>
 
-  <p>{{ rows | length }} 个目录，{{ total_files }} 个文件，共 {{ total_size_text }}</p>
+  <p class="summary-meta tabular-nums">{{ rows | length }} 个目录，{{ total_files }} 个文件，共 {{ total_size_text }}</p>
 
-  <table>
-    <thead>
-      <tr><th>目录</th><th>文件数</th><th>大小</th><th>最近更新</th></tr>
-    </thead>
-    <tbody>
-      {% for r in rows %}
-      <tr>
-        <td>
-          {% if r.is_self %}{{ r.name }}{% else %}
-          <a href="/library?root={{ r.path | urlencode }}&sort={{ sort }}&depth={{ depth }}">{{ r.name }}</a>
-          {% endif %}
-        </td>
-        <td>{{ r.files }}</td>
-        <td>{{ r.size_text }}</td>
-        <td>{{ r.modified_text }}</td>
-      </tr>
-      {% else %}
-      <tr><td colspan="4">无数据，请先执行 <code>pk catalog sync</code></td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>目录</th><th>文件数</th><th>大小</th><th>最近更新</th></tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>
+            {% if r.is_self %}{{ r.name }}{% else %}
+            <a href="/library?root={{ r.path | urlencode }}&sort={{ sort }}&depth={{ depth }}">{{ r.name }}</a>
+            {% endif %}
+          </td>
+          <td class="tabular-nums">{{ r.files }}</td>
+          <td class="tabular-nums">{{ r.size_text }}</td>
+          <td class="tabular-nums">{{ r.modified_text }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="empty-state">无数据，请先执行 <code>pk catalog sync</code></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 
   {% if q %}
-  <h3>搜索结果：{{ q }}（{{ results | length }}）</h3>
-  <table>
-    <thead><tr><th>路径</th><th>类型</th><th>大小</th></tr></thead>
-    <tbody>
-      {% for h in results %}
-      <tr><td>{{ h.path }}</td><td>{{ h.kind }}</td><td>{{ h.size_text }}</td></tr>
-      {% else %}
-      <tr><td colspan="3">未找到匹配记录</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <h3 class="section-heading">搜索结果：{{ q }}（{{ results | length }}）</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>路径</th><th>类型</th><th>大小</th></tr></thead>
+      <tbody>
+        {% for h in results %}
+        <tr>
+          <td class="mono">{{ h.path }}</td>
+          <td><span class="badge">{{ h.kind }}</span></td>
+          <td class="tabular-nums">{{ h.size_text }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" class="empty-state">未找到匹配记录</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
   {% endif %}
 </section>
 {% endblock %}

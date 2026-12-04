@@ -3,11 +3,11 @@
   <td><code>{{ job.id[:8] }}</code></td>
   <td>{{ job.kind }}</td>
   <td><span class="badge badge-{{ job.status }}">{{ job.status }}</span></td>
-  <td>
+  <td class="tabular-nums">
     <progress value="{{ job.progress_pct }}" max="100"></progress>
     <small>{{ job.progress_pct }}%{% if job.message %} · {{ job.message }}{% endif %}</small>
   </td>
-  <td>{{ job.created_text }}</td>
+  <td class="tabular-nums">{{ job.created_text }}</td>
   <td>
     {% if job.error %}
     <span title="{{ job.error }}">⚠️ 查看错误</span>
@@ -27,6 +27,6 @@
 </tr>
 {% else %}
 <tr>
-  <td colspan="7">暂无任务。</td>
+  <td colspan="7" class="empty-state">暂无任务。</td>
 </tr>
 {% endfor %}

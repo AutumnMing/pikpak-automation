@@ -4,33 +4,190 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{% block title %}PikPak 本机控制台{% endblock %}</title>
-  <link rel="stylesheet" href="/static/pico.min.css" />
+  <script>
+    (function () {
+      var saved = localStorage.getItem("pk-theme");
+      if (saved === "light" || saved === "dark") {
+        document.documentElement.dataset.theme = saved;
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/theme.css" />
   <link rel="stylesheet" href="/static/app.css" />
   <script src="/static/htmx.min.js"></script>
+  <script defer src="/static/alpine.min.js"></script>
 </head>
-<body>
-  <main class="container">
-    <header class="topbar">
-      <nav class="topbar-nav" aria-label="主导航">
-        <strong>PikPak 控制台</strong>
-        <a href="/" class="{% if active_page == 'files' %}active{% endif %}">文件浏览</a>
-        <a href="/jobs" class="{% if active_page == 'jobs' %}active{% endif %}">任务中心</a>
-        <a href="/library" class="{% if active_page == 'library' %}active{% endif %}">作者库</a>
+<body x-data="workbenchApp()">
+  <div class="workbench"
+       :class="{ 'sidebar-collapsed': sidebarCollapsed, 'sidebar-open': sidebarOpen }">
+
+    <!-- 1. 左侧固定导航栏 (220px) -->
+    <aside class="sidebar" aria-label="主导航">
+      <div class="sidebar-brand">
+        <span class="brand-mark" aria-hidden="true">P</span>
+        <span>PikPak 工作台</span>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-section-label">工作区</div>
+        <a href="/" class="nav-item {% if active_page == 'files' %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">📁</span>
+          <span>文件浏览</span>
+        </a>
+        <a href="/library" class="nav-item {% if active_page == 'library' %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">📚</span>
+          <span>作者库</span>
+        </a>
+        <a href="/jobs" class="nav-item {% if active_page == 'jobs' %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">⚡</span>
+          <span>任务中心</span>
+        </a>
+
+        <div class="nav-section-label">自动化</div>
+        <a href="/tasks" class="nav-item {% if active_page == 'tasks' %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">☁️</span>
+          <span>云下载</span>
+        </a>
+        <a href="/compress" class="nav-item {% if active_page == 'compress' %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">🗜️</span>
+          <span>7z 压缩</span>
+        </a>
+        <a href="/settings" class="nav-item {% if active_page == 'settings' %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">⚙️</span>
+          <span>账号与设置</span>
+        </a>
       </nav>
-      <div class="topbar-status" hx-get="/ui/status" hx-trigger="load" hx-swap="innerHTML">
-        <span>Profile: <code>{{ profile or "default" }}</code></span>
+
+      <div class="sidebar-footer">
+        <div>本机模式 · 127.0.0.1</div>
+      </div>
+    </aside>
+
+    <!-- 2. 顶部状态栏 (48px) -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button"
+                class="btn-icon"
+                title="切换侧边栏"
+                aria-label="切换侧边栏"
+                @click="toggleSidebar()">☰</button>
+        <span class="topbar-title">{% block page_title %}PikPak 本机控制台{% endblock %}</span>
+      </div>
+
+      <div class="topbar-right">
+        <div class="topbar-status" hx-get="/ui/status" hx-trigger="load" hx-swap="innerHTML">
+          <span class="status-pill">Profile: <code>{{ profile or "default" }}</code></span>
+          <span class="badge badge-info">Worker: 在线</span>
+        </div>
+        <button type="button"
+                class="btn-icon"
+                id="theme-toggle-btn"
+                title="切换浅色/深色主题"
+                aria-label="切换浅色/深色主题"
+                @click="toggleTheme()"
+                x-text="themeIcon"></button>
       </div>
     </header>
 
-    {% if auth_warning %}
-    <div class="auth-banner" role="alert">
-      {{ auth_warning }}
-    </div>
-    {% endif %}
+    <!-- 3. 主工作区 -->
+    <main class="workspace">
+      {% if auth_warning %}
+      <div class="auth-banner" role="alert">
+        {{ auth_warning }}
+      </div>
+      {% endif %}
 
-    {% block content %}{% endblock %}
-  </main>
+      {% block content %}{% endblock %}
+    </main>
+
+    <!-- 4. 底部全局传输胶囊 (36px) -->
+    <footer class="capsule-bar"
+            id="global-capsule"
+            hx-get="/ui/jobs/summary"
+            hx-trigger="load, every 3s"
+            hx-swap="innerHTML">
+      <div class="capsule-content">
+        <div class="capsule-left">
+          <span class="badge badge-pending">空闲</span>
+          <span class="capsule-text">正在加载任务状态...</span>
+        </div>
+        <a href="/jobs" class="capsule-link">任务中心 →</a>
+      </div>
+    </footer>
+  </div>
 
   <div id="toast" aria-live="polite"></div>
+
+  <script>
+    function workbenchApp() {
+      const initialTheme = localStorage.getItem("pk-theme") || "auto";
+      return {
+        theme: initialTheme,
+        sidebarCollapsed: false,
+        sidebarOpen: false,
+        get isDark() {
+          if (this.theme === "dark") return true;
+          if (this.theme === "light") return false;
+          return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        },
+        get themeIcon() {
+          return this.isDark ? "☀️" : "🌙";
+        },
+        toggleTheme() {
+          const next = this.isDark ? "light" : "dark";
+          this.theme = next;
+          document.documentElement.dataset.theme = next;
+          localStorage.setItem("pk-theme", next);
+        },
+        toggleSidebar() {
+          if (window.innerWidth <= 820) {
+            this.sidebarOpen = !this.sidebarOpen;
+          } else {
+            this.sidebarCollapsed = !this.sidebarCollapsed;
+          }
+        },
+      };
+    }
+
+    (function () {
+      function revealDesktopPickers() {
+        if (!window.pywebview || !window.pywebview.api) {
+          return;
+        }
+        document.querySelectorAll(".desktop-only-picker").forEach(function (el) {
+          el.hidden = false;
+        });
+      }
+
+      document.addEventListener("click", async function (event) {
+        const btn = event.target.closest("[data-pick-mode][data-target]");
+        if (!btn || !window.pywebview || !window.pywebview.api) {
+          return;
+        }
+        const target = document.getElementById(btn.dataset.target);
+        if (!target) {
+          return;
+        }
+        const mode = btn.dataset.pickMode;
+        if (mode === "file") {
+          const paths = await window.pywebview.api.pick_files(false);
+          if (Array.isArray(paths) && paths.length > 0) {
+            target.value = paths[0];
+            target.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        } else if (mode === "folder") {
+          const folder = await window.pywebview.api.pick_folder();
+          if (folder) {
+            target.value = folder;
+            target.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }
+      });
+
+      document.addEventListener("DOMContentLoaded", revealDesktopPickers);
+      window.addEventListener("pywebviewready", revealDesktopPickers);
+      document.addEventListener("htmx:afterSwap", revealDesktopPickers);
+    })();
+  </script>
 </body>
 </html>

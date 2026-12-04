@@ -15,9 +15,16 @@
         hx-target="#toast"
         hx-swap="innerHTML">
     <input type="hidden" name="parent_id" value="{{ current_id }}" />
-    <input type="text" name="local_path" placeholder="本机文件或目录路径" required />
+    <input type="text" id="upload-local-path" name="local_path" placeholder="本机文件或目录路径" required />
+    <button type="button" class="outline secondary desktop-only-picker" hidden data-pick-mode="file" data-target="upload-local-path">选择文件</button>
+    <button type="button" class="outline secondary desktop-only-picker" hidden data-pick-mode="folder" data-target="upload-local-path">选择目录</button>
     <button type="submit" class="secondary">上传到当前目录</button>
   </form>
+
+  <div class="toolbar-group desktop-only-picker" hidden>
+    <input type="text" id="download-output-dir" name="output_dir" value="{{ default_download_dir }}" placeholder="下载保存目录" aria-label="下载保存目录" />
+    <button type="button" class="outline secondary" data-pick-mode="folder" data-target="download-output-dir">选择下载目录</button>
+  </div>
 </div>
 
 <form id="bulk-delete-form"
@@ -26,65 +33,68 @@
       hx-swap="innerHTML"
       hx-confirm="确定删除选中的项目吗？文件会移入回收站。">
   <input type="hidden" name="parent_id" value="{{ current_id }}" />
-  <div style="margin-bottom: 0.5rem;">
-    <button type="submit" class="outline secondary">批量删除选中</button>
+  <div class="bulk-bar">
+    <button type="submit" class="outline secondary btn-sm">批量删除选中</button>
+    <span class="page-subtitle tabular-nums">共 {{ items | length }} 项</span>
   </div>
 
-  <table>
-    <thead>
-      <tr>
-        <th style="width: 2rem;"><input type="checkbox" aria-label="全选" onclick="document.querySelectorAll('.file-cb').forEach(cb => cb.checked = this.checked)" /></th>
-        <th>名称</th>
-        <th>大小</th>
-        <th>修改时间</th>
-        <th>操作</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for item in items %}
-      <tr>
-        <td><input type="checkbox" class="file-cb" name="ids" value="{{ item.id }}" /></td>
-        <td>
-          {% if item.is_folder %}
-          📁 <a href="/?id={{ item.id }}"
-               hx-get="/ui/files?id={{ item.id }}"
-               hx-target="#file-browser-area"
-               hx-swap="innerHTML"
-               hx-push-url="/?id={{ item.id }}">{{ item.name }}</a>
-          {% else %}
-          📄 {{ item.name }}
-          {% endif %}
-        </td>
-        <td>{{ item.size_text }}</td>
-        <td>{{ item.modified_text }}</td>
-        <td class="table-actions">
-          <button type="button"
-                  class="outline"
-                  hx-post="/ui/files/{{ item.id }}/download"
-                  hx-vals='{"output_dir": "{{ default_download_dir }}"}'
-                  hx-target="#toast"
-                  hx-swap="innerHTML">下载</button>
-          <button type="button"
-                  class="outline secondary"
-                  hx-post="/ui/files/{{ item.id }}/rename"
-                  hx-prompt="请输入新名称"
-                  hx-vals='{"parent_id": "{{ current_id }}"}'
-                  hx-target="#file-browser-area"
-                  hx-swap="innerHTML">重命名</button>
-          <button type="button"
-                  class="outline contrast"
-                  hx-post="/ui/files/delete"
-                  hx-vals='{"ids": "{{ item.id }}", "parent_id": "{{ current_id }}"}'
-                  hx-confirm="确定删除「{{ item.name }}」吗？文件会移入回收站。"
-                  hx-target="#file-browser-area"
-                  hx-swap="innerHTML">删除</button>
-        </td>
-      </tr>
-      {% else %}
-      <tr>
-        <td colspan="5">当前目录为空。</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 2.25rem;"><input type="checkbox" aria-label="全选" onclick="document.querySelectorAll('.file-cb').forEach(cb => cb.checked = this.checked)" /></th>
+          <th>名称</th>
+          <th>大小</th>
+          <th>修改时间</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td><input type="checkbox" class="file-cb" name="ids" value="{{ item.id }}" /></td>
+          <td>
+            {% if item.is_folder %}
+            📁 <a href="/?id={{ item.id }}"
+                 hx-get="/ui/files?id={{ item.id }}"
+                 hx-target="#file-browser-area"
+                 hx-swap="innerHTML"
+                 hx-push-url="/?id={{ item.id }}">{{ item.name }}</a>
+            {% else %}
+            📄 {{ item.name }}
+            {% endif %}
+          </td>
+          <td class="tabular-nums">{{ item.size_text }}</td>
+          <td class="tabular-nums">{{ item.modified_text }}</td>
+          <td class="table-actions">
+            <button type="button"
+                    class="outline"
+                    hx-post="/ui/files/{{ item.id }}/download"
+                    hx-include="#download-output-dir"
+                    hx-target="#toast"
+                    hx-swap="innerHTML">下载</button>
+            <button type="button"
+                    class="outline secondary"
+                    hx-post="/ui/files/{{ item.id }}/rename"
+                    hx-prompt="请输入新名称"
+                    hx-vals='{"parent_id": "{{ current_id }}"}'
+                    hx-target="#file-browser-area"
+                    hx-swap="innerHTML">重命名</button>
+            <button type="button"
+                    class="outline contrast"
+                    hx-post="/ui/files/delete"
+                    hx-vals='{"ids": "{{ item.id }}", "parent_id": "{{ current_id }}"}'
+                    hx-confirm="确定删除「{{ item.name }}」吗？文件会移入回收站。"
+                    hx-target="#file-browser-area"
+                    hx-swap="innerHTML">删除</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="5" class="empty-state">当前目录为空。</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </form>
