@@ -98,6 +98,8 @@ class Settings(BaseSettings):
     ytdlp_timeout: float | None = 120.0
     ytdlp_export_dir: Path | None = None
     ytdlp_max_submit: int | None = 10
+    ytdlp_track_metadata: bool = False
+    ytdlp_auto_update: bool = False
     ytdlp_sites: dict[str, SiteConfig] = Field(default_factory=dict)
 
     @field_validator("compress_format")

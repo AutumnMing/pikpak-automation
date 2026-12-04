@@ -428,6 +428,9 @@ def build_builtin_handlers(
         if delay is not None and (not isinstance(delay, (int, float)) or isinstance(delay, bool)):
             raise ValueError("payload.delay 必须是数字")
         skip_existing = bool(payload.get("skip_existing", True))
+        track_metadata = payload.get("track_metadata")
+        if track_metadata is not None and not isinstance(track_metadata, bool):
+            raise ValueError("payload.track_metadata 必须是布尔值")
         export = payload.get("export")
         if export is not None and not isinstance(export, bool):
             raise ValueError("payload.export 必须是布尔值")
@@ -453,6 +456,10 @@ def build_builtin_handlers(
         await database.init()
         try:
             catalog_repo = CatalogRepository(database.session_factory) if skip_existing else None
+            should_track = (
+                track_metadata if track_metadata is not None else settings.ytdlp_track_metadata
+            )
+            source_repo = SourceRepository(database.session_factory) if should_track else None
             result = await service.fetch_and_submit(
                 site_or_url,
                 author,
@@ -464,6 +471,8 @@ def build_builtin_handlers(
                 skip_existing=skip_existing,
                 export=export,
                 export_dir=export_dir,
+                track_metadata=track_metadata,
+                source_repo=source_repo,
                 catalog_repo=catalog_repo,
                 on_progress=_progress,
                 cancel_check=context.cancelled,
@@ -498,6 +507,9 @@ def build_builtin_handlers(
         if delay is not None and (not isinstance(delay, (int, float)) or isinstance(delay, bool)):
             raise ValueError("payload.delay 必须是数字")
         skip_existing = bool(payload.get("skip_existing", True))
+        track_metadata = payload.get("track_metadata")
+        if track_metadata is not None and not isinstance(track_metadata, bool):
+            raise ValueError("payload.track_metadata 必须是布尔值")
         export = payload.get("export")
         if export is not None and not isinstance(export, bool):
             raise ValueError("payload.export 必须是布尔值")
@@ -534,6 +546,7 @@ def build_builtin_handlers(
                 skip_existing=skip_existing,
                 export=export,
                 export_dir=export_dir,
+                track_metadata=track_metadata,
                 catalog_repo=catalog_repo,
                 on_creator_done=_creator_done,
                 cancel_check=context.cancelled,

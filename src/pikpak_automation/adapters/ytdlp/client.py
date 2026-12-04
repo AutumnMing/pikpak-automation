@@ -12,13 +12,27 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from .models import YtDlpEntry, YtDlpError, YtDlpNotFoundError, YtDlpTimeoutError
+from .models import (
+    YtDlpEntry,
+    YtDlpError,
+    YtDlpNotFoundError,
+    YtDlpTimeoutError,
+    YtDlpVideoDetail,
+)
 
 logger = logging.getLogger(__name__)
 
 _JSONL_TEMPLATE = (
     '{"platform": %(extractor_key)j, "video_id": %(id)j, '
     '"title": %(title)j, "webpage_url": %(webpage_url)j}'
+)
+_DETAIL_JSONL_TEMPLATE = (
+    '{"platform": %(extractor_key)j, "video_id": %(id)j, "title": %(title)j, '
+    '"webpage_url": %(webpage_url)j, "uploader": %(uploader)j, '
+    '"upload_date": %(upload_date)j, "duration": %(duration|0)d, '
+    '"view_count": %(view_count|0)d, "like_count": %(like_count|0)d, '
+    '"comment_count": %(comment_count|0)d, "tags": %(tags)j, '
+    '"categories": %(categories)j, "thumbnail": %(thumbnail)j}'
 )
 
 
@@ -32,11 +46,22 @@ def _clean_str(value: Any, *, default: str = "") -> str:
     return text
 
 
-def parse_jsonl_lines(lines: Iterable[str]) -> list[YtDlpEntry]:
-    """解析 yt-dlp 输出的 JSONL 行, 忽略非 JSON 杂音并按 webpage_url 去重."""
-    entries: list[YtDlpEntry] = []
-    seen_urls: set[str] = set()
+def _clean_int(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return 0
 
+
+def _clean_str_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if item is not None and str(item).strip()]
+
+
+def _iter_json_dicts(lines: Iterable[str]) -> Iterable[dict[str, Any]]:
     for raw_line in lines:
         line = raw_line.strip()
         if not line or not line.startswith("{"):
@@ -46,13 +71,18 @@ def parse_jsonl_lines(lines: Iterable[str]) -> list[YtDlpEntry]:
         except json.JSONDecodeError:
             logger.warning("忽略无法解析的 yt-dlp 输出行: %s", line[:200])
             continue
-        if not isinstance(payload, dict):
-            continue
+        if isinstance(payload, dict):
+            yield payload
 
+
+def parse_jsonl_lines(lines: Iterable[str]) -> list[YtDlpEntry]:
+    """解析 yt-dlp 输出的 JSONL 行, 忽略非 JSON 杂音并按 webpage_url 去重."""
+    entries: list[YtDlpEntry] = []
+    seen_urls: set[str] = set()
+
+    for payload in _iter_json_dicts(lines):
         webpage_url = _clean_str(payload.get("webpage_url"))
-        if not webpage_url:
-            continue
-        if webpage_url in seen_urls:
+        if not webpage_url or webpage_url in seen_urls:
             continue
         seen_urls.add(webpage_url)
 
@@ -69,6 +99,37 @@ def parse_jsonl_lines(lines: Iterable[str]) -> list[YtDlpEntry]:
         )
 
     return entries
+
+
+def parse_detail_lines(lines: Iterable[str]) -> list[YtDlpVideoDetail]:
+    """解析 yt-dlp 单视频详情输出的 JSONL 行."""
+    details: list[YtDlpVideoDetail] = []
+    for payload in _iter_json_dicts(lines):
+        webpage_url = _clean_str(payload.get("webpage_url"))
+        video_id = _clean_str(payload.get("video_id"))
+        if not webpage_url or not video_id:
+            continue
+        platform = _clean_str(payload.get("platform"), default="unknown").lower()
+        upload_date = _clean_str(payload.get("upload_date")) or None
+        thumbnail = _clean_str(payload.get("thumbnail")) or None
+        details.append(
+            YtDlpVideoDetail(
+                platform=platform,
+                video_id=video_id,
+                title=_clean_str(payload.get("title")),
+                webpage_url=webpage_url,
+                uploader=_clean_str(payload.get("uploader")),
+                upload_date=upload_date,
+                duration=_clean_int(payload.get("duration")),
+                view_count=_clean_int(payload.get("view_count")),
+                like_count=_clean_int(payload.get("like_count")),
+                comment_count=_clean_int(payload.get("comment_count")),
+                tags=_clean_str_list(payload.get("tags")),
+                categories=_clean_str_list(payload.get("categories")),
+                thumbnail=thumbnail,
+            )
+        )
+    return details
 
 
 class YtDlpClient:
@@ -155,15 +216,35 @@ class YtDlpClient:
 
         return self._handle_process_result(url, proc.returncode, proc.stdout, proc.stderr)
 
-    async def afetch_playlist(
+    def build_detail_args(
         self,
         url: str,
         *,
-        limit: int | None = None,
         extra_args: Sequence[str] = (),
-    ) -> list[YtDlpEntry]:
-        """异步调用 yt-dlp.exe 提取列表条目（支持超时与任务取消时清理子进程）."""
-        args = self.build_flat_args(url, limit=limit, extra_args=extra_args)
+    ) -> list[str]:
+        """组装用于单视频完整元数据抓取的 yt-dlp 参数."""
+        target = url.strip()
+        if not target:
+            raise ValueError("目标 URL 不能为空")
+        args = [
+            self.resolve_executable(),
+            "--ignore-errors",
+            "--skip-download",
+            "--encoding",
+            "utf-8",
+            "--print",
+            _DETAIL_JSONL_TEMPLATE,
+        ]
+        args.extend(extra_args)
+        args.append(target)
+        return args
+
+    async def _arun_subprocess(
+        self,
+        args: Sequence[str],
+        *,
+        label: str,
+    ) -> tuple[int, str, str]:
         try:
             proc = await asyncio.create_subprocess_exec(
                 *args,
@@ -180,7 +261,7 @@ class YtDlpClient:
             )
         except TimeoutError as exc:
             await self._terminate_process(proc)
-            raise YtDlpTimeoutError(f"yt-dlp 执行超时（{self._timeout}s）: {url}") from exc
+            raise YtDlpTimeoutError(f"yt-dlp 执行超时（{self._timeout}s）: {label}") from exc
         except asyncio.CancelledError:
             await self._terminate_process(proc)
             raise
@@ -188,7 +269,43 @@ class YtDlpClient:
         stdout = stdout_bytes.decode("utf-8", errors="replace")
         stderr = stderr_bytes.decode("utf-8", errors="replace")
         returncode = proc.returncode if proc.returncode is not None else -1
+        return returncode, stdout, stderr
+
+    async def afetch_playlist(
+        self,
+        url: str,
+        *,
+        limit: int | None = None,
+        extra_args: Sequence[str] = (),
+    ) -> list[YtDlpEntry]:
+        """异步调用 yt-dlp.exe 提取列表条目（支持超时与任务取消时清理子进程）."""
+        args = self.build_flat_args(url, limit=limit, extra_args=extra_args)
+        returncode, stdout, stderr = await self._arun_subprocess(args, label=url)
         return self._handle_process_result(url, returncode, stdout, stderr)
+
+    async def afetch_video_detail(
+        self,
+        url: str,
+        *,
+        extra_args: Sequence[str] = (),
+    ) -> YtDlpVideoDetail | None:
+        """异步抓取单视频完整元数据与热度指标."""
+        args = self.build_detail_args(url, extra_args=extra_args)
+        returncode, stdout, stderr = await self._arun_subprocess(args, label=url)
+        details = parse_detail_lines(stdout.splitlines())
+        if returncode != 0 and not details:
+            err_msg = stderr.strip() or f"exit code {returncode}"
+            raise YtDlpError(f"yt-dlp 详情抓取失败 ({url}): {err_msg[:500]}")
+        return details[0] if details else None
+
+    async def aupdate_self(self) -> str:
+        """异步执行 yt-dlp -U 进行自我热更新."""
+        args = [self.resolve_executable(), "-U"]
+        returncode, stdout, stderr = await self._arun_subprocess(args, label="yt-dlp -U")
+        output = (stdout or stderr).strip()
+        if returncode != 0:
+            raise YtDlpError(f"yt-dlp 更新失败: {output[:500] or f'exit code {returncode}'}")
+        return output
 
     @staticmethod
     async def _terminate_process(proc: asyncio.subprocess.Process) -> None:

@@ -16,6 +16,8 @@ from pikpak_automation.adapters.ytdlp import (
     YtDlpError,
     YtDlpNotFoundError,
     YtDlpTimeoutError,
+    YtDlpVideoDetail,
+    parse_detail_lines,
     parse_jsonl_lines,
 )
 
@@ -164,6 +166,56 @@ class YtDlpClientAsyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertRaises(YtDlpTimeoutError),
         ):
             await client.afetch_playlist("https://www.xvideos.com/models/demo")
+
+    async def test_afetch_video_detail_and_update_self(self):
+        detail_json = (
+            b'{"platform": "PornHub", "video_id": "ph1", "title": "Demo", '
+            b'"webpage_url": "https://pornhub.com/v1", "uploader": "anastangel", '
+            b'"upload_date": "20261201", "duration": 300, "view_count": 1200, '
+            b'"like_count": 60, "comment_count": 5, "tags": ["a", "b"], '
+            b'"categories": ["cat"], "thumbnail": "https://img/1.jpg"}\n'
+        )
+        client = YtDlpClient(executable="yt-dlp")
+        proc_detail = SimpleNamespace(
+            returncode=0,
+            communicate=AsyncMock(return_value=(detail_json, b"")),
+        )
+        with (
+            patch("shutil.which", return_value="yt-dlp"),
+            patch("asyncio.create_subprocess_exec", AsyncMock(return_value=proc_detail)),
+        ):
+            detail = await client.afetch_video_detail("https://pornhub.com/v1")
+
+        self.assertEqual(
+            detail,
+            YtDlpVideoDetail(
+                platform="pornhub",
+                video_id="ph1",
+                title="Demo",
+                webpage_url="https://pornhub.com/v1",
+                uploader="anastangel",
+                upload_date="20261201",
+                duration=300,
+                view_count=1200,
+                like_count=60,
+                comment_count=5,
+                tags=["a", "b"],
+                categories=["cat"],
+                thumbnail="https://img/1.jpg",
+            ),
+        )
+        self.assertEqual(parse_detail_lines(["not json"]), [])
+
+        proc_update = SimpleNamespace(
+            returncode=0,
+            communicate=AsyncMock(return_value=(b"yt-dlp is up to date\n", b"")),
+        )
+        with (
+            patch("shutil.which", return_value="yt-dlp"),
+            patch("asyncio.create_subprocess_exec", AsyncMock(return_value=proc_update)),
+        ):
+            out = await client.aupdate_self()
+        self.assertIn("up to date", out)
 
 
 if __name__ == "__main__":

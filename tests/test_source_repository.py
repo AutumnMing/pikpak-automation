@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
+from pikpak_automation.adapters.ytdlp import YtDlpVideoDetail
 from pikpak_automation.storage import Database, SourceRepository
+from pikpak_automation.storage.source_repository import needs_detail_refresh
 
 
 class SourceRepositoryTests(unittest.IsolatedAsyncioTestCase):
@@ -82,6 +84,59 @@ class SourceRepositoryTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(await self.repo.delete("xvideos", "a_user"))
         self.assertFalse(await self.repo.delete("xvideos", "a_user"))
+
+    async def test_video_snapshots_decay_and_stats(self) -> None:
+        creator = await self.repo.upsert(
+            site="Pornhub",
+            creator_uid="anastangel",
+            homepage_url="https://www.pornhub.com/model/anastangel/videos",
+        )
+        t1 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+        t2 = datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
+
+        await self.repo.record_video_snapshot(
+            YtDlpVideoDetail(
+                platform="pornhub",
+                video_id="ph1",
+                title="Video 1",
+                webpage_url="https://pornhub.com/v1",
+                upload_date="20261130",
+                duration=120,
+                view_count=1000,
+                like_count=50,
+                comment_count=3,
+                tags=["tag1"],
+            ),
+            creator_id=creator.id,
+            scraped_at=t1,
+        )
+        await self.repo.record_video_snapshot(
+            YtDlpVideoDetail(
+                platform="pornhub",
+                video_id="ph1",
+                title="Video 1",
+                webpage_url="https://pornhub.com/v1",
+                upload_date="20261130",
+                duration=120,
+                view_count=1500,
+                like_count=75,
+                comment_count=4,
+            ),
+            creator_id=creator.id,
+            scraped_at=t2,
+        )
+
+        videos = await self.repo.get_videos_map([("pornhub", "ph1")])
+        self.assertIn(("pornhub", "ph1"), videos)
+        v = videos[("pornhub", "ph1")]
+        self.assertFalse(needs_detail_refresh(v, now=t2 + timedelta(hours=12)))
+        self.assertTrue(needs_detail_refresh(v, now=t2 + timedelta(hours=25)))
+
+        stats = await self.repo.list_video_stats(platform="pornhub", author="anastangel")
+        self.assertEqual(len(stats), 1)
+        self.assertEqual(stats[0].view_count, 1500)
+        self.assertEqual(stats[0].view_delta, 500)
+        self.assertEqual(stats[0].like_rate_pct, 5.0)
 
 
 if __name__ == "__main__":

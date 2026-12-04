@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 class YtDlpError(RuntimeError):
@@ -25,3 +25,22 @@ class YtDlpEntry:
     video_id: str
     title: str
     webpage_url: str
+
+
+@dataclass(frozen=True, slots=True)
+class YtDlpVideoDetail:
+    """yt-dlp 单视频详情解析结果（用于元数据入库与热度快照）."""
+
+    platform: str
+    video_id: str
+    title: str
+    webpage_url: str
+    uploader: str = ""
+    upload_date: str | None = None
+    duration: int = 0
+    view_count: int = 0
+    like_count: int = 0
+    comment_count: int = 0
+    tags: list[str] = field(default_factory=list)
+    categories: list[str] = field(default_factory=list)
+    thumbnail: str | None = None

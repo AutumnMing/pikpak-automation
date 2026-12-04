@@ -18,10 +18,12 @@ from .models import (
     Job,
     Schedule,
     SyncRun,
+    Video,
+    VideoMetric,
     utcnow,
 )
 from .repository import JobRepository
-from .source_repository import SourceRepository
+from .source_repository import SourceRepository, VideoStatRow
 
 __all__ = [
     "Base",
@@ -41,5 +43,8 @@ __all__ = [
     "Schedule",
     "SourceRepository",
     "SyncRun",
+    "Video",
+    "VideoMetric",
+    "VideoStatRow",
     "utcnow",
 ]

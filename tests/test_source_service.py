@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from pikpak_automation.adapters.ytdlp import YtDlpEntry
+from pikpak_automation.adapters.ytdlp import YtDlpEntry, YtDlpVideoDetail
 from pikpak_automation.core.config import Settings, SiteConfig
 from pikpak_automation.services.source_service import SourceService
 from pikpak_automation.storage import CatalogRepository, Database, SourceRepository
@@ -194,6 +194,56 @@ class SourceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(res.entries), 5)
         self.assertEqual(len(added_urls), 2)
         self.assertEqual(len(res.outcomes), 2)
+
+    async def test_two_stage_metadata_tracking_skips_fresh_videos(self) -> None:
+        settings = Settings(ytdlp_track_metadata=True)
+        ytdlp = MagicMock()
+        ytdlp.afetch_playlist = AsyncMock(
+            return_value=[YtDlpEntry("pornhub", "ph1", "Video 1", "https://pornhub.com/v1")]
+        )
+        ytdlp.afetch_video_detail = AsyncMock(
+            return_value=YtDlpVideoDetail(
+                platform="pornhub",
+                video_id="ph1",
+                title="Video 1",
+                webpage_url="https://pornhub.com/v1",
+                upload_date="20990101",
+                view_count=500,
+                like_count=25,
+            )
+        )
+        db = Database("sqlite+aiosqlite:///:memory:")
+        await db.init()
+        try:
+            source_repo = SourceRepository(db.session_factory)
+            service = SourceService(settings, ytdlp, client_factory=lambda _p: MagicMock())
+            with (
+                patch("pikpak_automation.services.library_service.FileService") as mock_fs,
+                patch("pikpak_automation.services.library_service.CloudTaskService") as mock_cts,
+            ):
+                mock_fs.return_value.ensure_folder_path.return_value = "folder-1"
+                mock_cts.return_value.add.return_value = {"task_id": "t1", "file_name": "f1"}
+
+                res1 = await service.fetch_and_submit(
+                    "https://www.pornhub.com/model/anastangel/videos",
+                    author="anastangel",
+                    root="/Pornhub",
+                    skip_existing=False,
+                    source_repo=source_repo,
+                )
+                self.assertEqual(res1.tracked_videos, 1)
+
+                res2 = await service.fetch_and_submit(
+                    "https://www.pornhub.com/model/anastangel/videos",
+                    author="anastangel",
+                    root="/Pornhub",
+                    skip_existing=False,
+                    source_repo=source_repo,
+                )
+                self.assertEqual(res2.tracked_videos, 0)
+                self.assertEqual(ytdlp.afetch_video_detail.await_count, 1)
+        finally:
+            await db.dispose()
 
 
 if __name__ == "__main__":

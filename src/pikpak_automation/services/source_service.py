@@ -16,7 +16,7 @@ from ..adapters.ytdlp import YtDlpClient, YtDlpEntry
 from ..core.config import Settings, validate_profile_name
 from ..storage.catalog_repository import CatalogRepository
 from ..storage.models import Creator
-from ..storage.source_repository import SourceRepository
+from ..storage.source_repository import SourceRepository, needs_detail_refresh
 from .library_service import AddOutcome, LibraryService, join_target
 
 logger = logging.getLogger(__name__)
@@ -74,6 +74,7 @@ class SourceFetchResult:
     outcomes: list[AddOutcome] = field(default_factory=list)
     exported_file: Path | None = None
     dry_run: bool = False
+    tracked_videos: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -82,8 +83,10 @@ class SourceFetchResult:
             "outcomes": [outcome.to_dict() for outcome in self.outcomes],
             "exported_file": str(self.exported_file) if self.exported_file else None,
             "dry_run": self.dry_run,
+            "tracked_videos": self.tracked_videos,
             "summary": {
                 "fetched": len(self.entries),
+                "tracked": self.tracked_videos,
                 "added": sum(o.status == "added" for o in self.outcomes),
                 "skipped": sum(o.status == "skipped" for o in self.outcomes),
                 "failed": sum(o.status == "failed" for o in self.outcomes),
@@ -275,12 +278,14 @@ class SourceService:
         dry_run: bool = False,
         export: bool | None = None,
         export_dir: Path | None = None,
+        track_metadata: bool | None = None,
         creator: Creator | None = None,
+        source_repo: SourceRepository | None = None,
         catalog_repo: CatalogRepository | None = None,
         on_progress: Callable[[int, int], Awaitable[None]] | None = None,
         cancel_check: Callable[[], Awaitable[bool]] | None = None,
     ) -> SourceFetchResult:
-        """执行 yt-dlp 抓取, 可选落盘并提交 PikPak 云下载."""
+        """执行 yt-dlp 抓取, 可选落盘、二阶段元数据追踪并提交 PikPak 云下载."""
         source = self.resolve_target(
             site_or_url,
             author,
@@ -306,6 +311,19 @@ class SourceService:
         if should_export and entries:
             exported_file = self.export_entries(source, entries, export_dir=export_dir)
 
+        should_track = (
+            track_metadata if track_metadata is not None else self._settings.ytdlp_track_metadata
+        )
+        tracked_videos = 0
+        if should_track and not dry_run and entries and source_repo is not None:
+            tracked_videos = await self._track_entries_metadata(
+                source_repo,
+                entries,
+                extra_args=source.ytdlp_args,
+                creator_id=creator.id if creator is not None else None,
+                cancel_check=cancel_check,
+            )
+
         if dry_run or not entries:
             return SourceFetchResult(
                 source=source,
@@ -313,6 +331,7 @@ class SourceService:
                 outcomes=[],
                 exported_file=exported_file,
                 dry_run=dry_run,
+                tracked_videos=tracked_videos,
             )
 
         if skip_existing and catalog_repo is None:
@@ -341,7 +360,52 @@ class SourceService:
             outcomes=outcomes,
             exported_file=exported_file,
             dry_run=False,
+            tracked_videos=tracked_videos,
         )
+
+    async def _track_entries_metadata(
+        self,
+        source_repo: SourceRepository,
+        entries: list[YtDlpEntry],
+        *,
+        extra_args: tuple[str, ...],
+        creator_id: int | None,
+        cancel_check: Callable[[], Awaitable[bool]] | None,
+    ) -> int:
+        """二阶段采集: 仅对新视频或到达刷新衰减周期的老视频抓取详情并写入快照."""
+        keys = [(e.platform, e.video_id) for e in entries if e.video_id]
+        existing = await source_repo.get_videos_map(keys)
+        now = datetime.now(UTC)
+        tracked = 0
+
+        for entry in entries:
+            if cancel_check is not None and await cancel_check():
+                break
+            if entry.video_id:
+                known = existing.get((entry.platform, entry.video_id))
+                if known is not None and not needs_detail_refresh(known, now=now):
+                    continue
+            try:
+                detail = await self._ytdlp.afetch_video_detail(
+                    entry.webpage_url,
+                    extra_args=extra_args,
+                )
+            except Exception as exc:
+                logger.warning("抓取视频详情失败 (%s): %s", entry.webpage_url, exc)
+                continue
+            if detail is None:
+                continue
+            await source_repo.record_video_snapshot(
+                detail,
+                creator_id=creator_id,
+                scraped_at=now,
+            )
+            tracked += 1
+        return tracked
+
+    async def update_ytdlp(self) -> str:
+        """执行 yt-dlp -U 自我热更新."""
+        return await self._ytdlp.aupdate_self()
 
     async def sync_creators(
         self,
@@ -356,11 +420,17 @@ class SourceService:
         dry_run: bool = False,
         export: bool | None = None,
         export_dir: Path | None = None,
+        track_metadata: bool | None = None,
         catalog_repo: CatalogRepository | None = None,
         on_creator_done: Callable[[int, int, SourceFetchResult], Awaitable[None]] | None = None,
         cancel_check: Callable[[], Awaitable[bool]] | None = None,
     ) -> list[SourceFetchResult]:
         """批量同步所有已启用的创作者订阅."""
+        if not dry_run and self._settings.ytdlp_auto_update:
+            try:
+                await self.update_ytdlp()
+            except Exception as exc:
+                logger.warning("前置 yt-dlp -U 更新失败，继续同步: %s", exc)
         site_filter = site
         if site is not None:
             matched = self._settings.get_site_config(site)
@@ -384,7 +454,9 @@ class SourceService:
                 dry_run=dry_run,
                 export=export,
                 export_dir=export_dir,
+                track_metadata=track_metadata,
                 creator=creator,
+                source_repo=source_repo,
                 catalog_repo=catalog_repo,
                 cancel_check=cancel_check,
             )

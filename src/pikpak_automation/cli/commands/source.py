@@ -50,7 +50,10 @@ def _print_fetch_result(result: SourceFetchResult) -> None:
     added = sum(o.status == "added" for o in result.outcomes)
     skipped = sum(o.status == "skipped" for o in result.outcomes)
     failed = sum(o.status == "failed" for o in result.outcomes)
-    typer.echo(f"完成：解析 {len(result.entries)}，新增 {added}，跳过 {skipped}，失败 {failed}")
+    tracked_info = f"，元数据快照 {result.tracked_videos}" if result.tracked_videos else ""
+    typer.echo(
+        f"完成：解析 {len(result.entries)}，新增 {added}，跳过 {skipped}，失败 {failed}{tracked_info}"
+    )
 
 
 @source_app.command("fetch")
@@ -86,6 +89,10 @@ def source_fetch(
         bool,
         typer.Option("--skip-existing/--no-skip-existing", help="跳过本地索引中已有的来源链接"),
     ] = True,
+    track: Annotated[
+        bool | None,
+        typer.Option("--track/--no-track", help="是否开启二阶段视频详情与热度快照入库"),
+    ] = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="只解析不提交 PikPak")] = False,
     as_job: Annotated[
         bool,
@@ -111,6 +118,7 @@ def source_fetch(
                 "max_submit": max_submit,
                 "delay": delay,
                 "skip_existing": skip_existing,
+                "track_metadata": track,
                 "export": export,
                 "export_dir": str(export_dir) if export_dir is not None else None,
             }
@@ -125,35 +133,48 @@ def source_fetch(
         service = SourceService(settings)
 
         async def _run() -> SourceFetchResult:
-            if skip_existing and not dry_run:
-                async with common.catalog_repository(settings) as repo:
-                    return await service.fetch_and_submit(
-                        site_or_url,
-                        effective_author,
-                        root=root,
-                        profile=profile,
-                        limit=limit,
-                        max_submit=max_submit,
-                        delay=delay,
-                        skip_existing=True,
-                        dry_run=dry_run,
-                        export=export,
-                        export_dir=export_dir,
-                        catalog_repo=repo,
-                    )
-            return await service.fetch_and_submit(
-                site_or_url,
-                effective_author,
-                root=root,
-                profile=profile,
-                limit=limit,
-                max_submit=max_submit,
-                delay=delay,
-                skip_existing=False,
-                dry_run=dry_run,
-                export=export,
-                export_dir=export_dir,
-            )
+            should_track = track if track is not None else settings.ytdlp_track_metadata
+            need_db = (skip_existing and not dry_run) or (should_track and not dry_run)
+            if not need_db:
+                return await service.fetch_and_submit(
+                    site_or_url,
+                    effective_author,
+                    root=root,
+                    profile=profile,
+                    limit=limit,
+                    max_submit=max_submit,
+                    delay=delay,
+                    skip_existing=False,
+                    dry_run=dry_run,
+                    export=export,
+                    export_dir=export_dir,
+                    track_metadata=track,
+                )
+            database = Database(settings.database_url)
+            await database.init()
+            try:
+                catalog_repo = (
+                    CatalogRepository(database.session_factory) if skip_existing else None
+                )
+                source_repo = SourceRepository(database.session_factory) if should_track else None
+                return await service.fetch_and_submit(
+                    site_or_url,
+                    effective_author,
+                    root=root,
+                    profile=profile,
+                    limit=limit,
+                    max_submit=max_submit,
+                    delay=delay,
+                    skip_existing=skip_existing,
+                    dry_run=dry_run,
+                    export=export,
+                    export_dir=export_dir,
+                    track_metadata=track,
+                    source_repo=source_repo,
+                    catalog_repo=catalog_repo,
+                )
+            finally:
+                await database.dispose()
 
         result = asyncio.run(_run())
         if json_output:
@@ -362,6 +383,10 @@ def source_sync(
         bool,
         typer.Option("--skip-existing/--no-skip-existing", help="跳过本地索引中已有的来源链接"),
     ] = True,
+    track: Annotated[
+        bool | None,
+        typer.Option("--track/--no-track", help="是否开启二阶段视频详情与热度快照入库"),
+    ] = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="只解析不提交 PikPak")] = False,
     as_job: Annotated[
         bool,
@@ -384,6 +409,7 @@ def source_sync(
                 "max_submit": max_submit,
                 "delay": delay,
                 "skip_existing": skip_existing,
+                "track_metadata": track,
                 "export": export,
                 "export_dir": str(export_dir) if export_dir is not None else None,
             }
@@ -418,6 +444,7 @@ def source_sync(
                     dry_run=dry_run,
                     export=export,
                     export_dir=export_dir,
+                    track_metadata=track,
                     catalog_repo=catalog_repo,
                 )
             finally:
@@ -435,3 +462,69 @@ def source_sync(
             typer.echo("-" * 40)
         if any(o.status == "failed" for res in results for o in res.outcomes):
             raise typer.Exit(code=1)
+
+
+@source_app.command("update")
+def source_update() -> None:
+    """执行 yt-dlp -U 更新本地采集器."""
+    with common.command_errors():
+        output = asyncio.run(SourceService(common.get_settings()).update_ytdlp())
+        typer.secho(output or "yt-dlp 已更新", fg=typer.colors.GREEN)
+
+
+@source_app.command("stats")
+def source_stats(
+    platform: Annotated[str | None, typer.Option("--platform", help="按平台筛选")] = None,
+    author: Annotated[str | None, typer.Option("--author", help="按博主标识筛选")] = None,
+    limit: Annotated[int, typer.Option("-l", "--limit", help="显示条数")] = 20,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """查看已追踪视频的最新热度指标与播放增量."""
+    with common.command_errors():
+        settings = common.get_settings()
+
+        async def _run():
+            async with common.source_repository(settings) as repo:
+                return await repo.list_video_stats(
+                    platform=platform,
+                    author=author,
+                    limit=limit,
+                )
+
+        rows = asyncio.run(_run())
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    [
+                        {
+                            "platform": r.platform,
+                            "video_id": r.video_id,
+                            "author": r.author,
+                            "title": r.title,
+                            "webpage_url": r.webpage_url,
+                            "upload_date": r.upload_date,
+                            "duration": r.duration,
+                            "view_count": r.view_count,
+                            "like_count": r.like_count,
+                            "comment_count": r.comment_count,
+                            "like_rate_pct": r.like_rate_pct,
+                            "view_delta": r.view_delta,
+                            "scraped_at": r.scraped_at.isoformat(),
+                        }
+                        for r in rows
+                    ],
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return
+        if not rows:
+            typer.echo("暂无已追踪的视频元数据（可在抓取时加 --track）")
+            return
+        for r in rows:
+            delta_str = f" (+{r.view_delta})" if r.view_delta is not None else ""
+            author_str = r.author or "-"
+            typer.echo(
+                f"[{r.platform}] {author_str:<16} views={r.view_count}{delta_str}  "
+                f"likes={r.like_count} ({r.like_rate_pct:.2f}%)  {r.title[:50]}"
+            )

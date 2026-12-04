@@ -10,11 +10,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from typer.testing import CliRunner
 
-from pikpak_automation.adapters.ytdlp import YtDlpEntry
+from pikpak_automation.adapters.ytdlp import YtDlpEntry, YtDlpVideoDetail
 from pikpak_automation.cli.main import app
 from pikpak_automation.core.config import Settings, SiteConfig
 from pikpak_automation.services.library_service import AddOutcome
 from pikpak_automation.services.source_service import ResolvedSource, SourceFetchResult
+from pikpak_automation.storage import Database, SourceRepository
 
 
 class SourceCliTests(unittest.TestCase):
@@ -164,6 +165,54 @@ class SourceCliTests(unittest.TestCase):
             job_data = json.loads(res.output)
             self.assertEqual(job_data["kind"], "source_sync")
             self.assertEqual(job_data["payload"]["site"], "pornhub")
+
+    def test_source_stats_and_update(self) -> None:
+        import asyncio
+
+        async def _seed() -> None:
+            db = Database(self.settings.database_url)
+            await db.init()
+            try:
+                repo = SourceRepository(db.session_factory)
+                creator = await repo.upsert(
+                    site="Pornhub",
+                    creator_uid="anastangel",
+                    homepage_url="https://www.pornhub.com/model/anastangel/videos",
+                )
+                await repo.record_video_snapshot(
+                    YtDlpVideoDetail(
+                        platform="pornhub",
+                        video_id="ph1",
+                        title="Demo Video",
+                        webpage_url="https://pornhub.com/v1",
+                        view_count=2000,
+                        like_count=100,
+                    ),
+                    creator_id=creator.id,
+                )
+            finally:
+                await db.dispose()
+
+        asyncio.run(_seed())
+        fake_service = MagicMock()
+        fake_service.update_ytdlp = AsyncMock(return_value="yt-dlp is up to date")
+
+        with (
+            patch("pikpak_automation.cli.common.get_settings", return_value=self.settings),
+            patch(
+                "pikpak_automation.cli.commands.source.SourceService",
+                return_value=fake_service,
+            ),
+        ):
+            res_stats = self.runner.invoke(app, ["source", "stats", "--json"])
+            self.assertEqual(res_stats.exit_code, 0, res_stats.output)
+            stats = json.loads(res_stats.output)
+            self.assertEqual(len(stats), 1)
+            self.assertEqual(stats[0]["view_count"], 2000)
+
+            res_upd = self.runner.invoke(app, ["source", "update"])
+            self.assertEqual(res_upd.exit_code, 0, res_upd.output)
+            self.assertIn("up to date", res_upd.output)
 
 
 if __name__ == "__main__":

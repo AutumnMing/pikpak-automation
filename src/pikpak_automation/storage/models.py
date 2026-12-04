@@ -11,6 +11,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Float,
+    ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -112,6 +113,62 @@ class Creator(Base):
         DateTime(timezone=True),
         default=utcnow,
     )
+
+
+class Video(Base):
+    """全平台视频静态元数据表（二期追踪）."""
+
+    __tablename__ = "videos"
+    __table_args__ = (Index("ix_videos_creator_date", "creator_id", "upload_date"),)
+
+    platform: Mapped[str] = mapped_column(String(32), primary_key=True)
+    video_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    creator_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("creators.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(Text, default="")
+    webpage_url: Mapped[str] = mapped_column(String(512), index=True)
+    upload_date: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    duration: Mapped[int] = mapped_column(Integer, default=0)
+    tags: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    thumbnail: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+    )
+    last_scraped_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+
+class VideoMetric(Base):
+    """全平台视频时间序列指标快照表（追加写入）."""
+
+    __tablename__ = "video_metrics"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["platform", "video_id"],
+            ["videos.platform", "videos.video_id"],
+            ondelete="CASCADE",
+        ),
+        Index("ix_video_metrics_vid_time", "platform", "video_id", "scraped_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    platform: Mapped[str] = mapped_column(String(32))
+    video_id: Mapped[str] = mapped_column(String(128))
+    scraped_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+    )
+    view_count: Mapped[int] = mapped_column(BigInteger, default=0)
+    like_count: Mapped[int] = mapped_column(Integer, default=0)
+    comment_count: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class CloudFile(Base):
