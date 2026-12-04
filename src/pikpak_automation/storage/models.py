@@ -16,6 +16,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -86,6 +87,30 @@ class Schedule(Base):
         DateTime(timezone=True),
         default=utcnow,
         onupdate=utcnow,
+    )
+
+
+class Creator(Base):
+    """yt-dlp 创作者订阅追踪表."""
+
+    __tablename__ = "creators"
+    __table_args__ = (UniqueConstraint("site", "creator_uid", name="uq_creators_site_uid"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    site: Mapped[str] = mapped_column(String(64), index=True)
+    creator_uid: Mapped[str] = mapped_column(String(128))
+    homepage_url: Mapped[str] = mapped_column(String(512))
+    root: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    profile: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    fetch_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
     )
 
 

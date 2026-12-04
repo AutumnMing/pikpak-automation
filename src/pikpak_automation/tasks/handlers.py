@@ -19,8 +19,9 @@ from ..core.config import Settings
 from ..services.catalog_service import CatalogService, CatalogSyncCancelled
 from ..services.compress_service import CompressService, delete_local_path
 from ..services.library_service import LibraryService
+from ..services.source_service import SourceService
 from ..services.transfer_service import TransferCancelled, TransferService
-from ..storage import CatalogRepository, Database
+from ..storage import CatalogRepository, Database, SourceRepository
 from .models import JobContext, JobHandler, JobKind
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,7 @@ def build_builtin_handlers(
     compress_service_factory: Callable[[], CompressService] | None = None,
     catalog_service_factory: Callable[[str | None], CatalogService] | None = None,
     library_service_factory: Callable[[str | None], LibraryService] | None = None,
+    source_service_factory: Callable[[], SourceService] | None = None,
 ) -> dict[str, JobHandler]:
     """构建 upload/download/compress/catalog_sync 任务处理器."""
 
@@ -393,8 +395,170 @@ def build_builtin_handlers(
         }
         return {**counts, "items": [o.to_dict() for o in outcomes]}
 
+    def get_source_service() -> SourceService:
+        if source_service_factory is not None:
+            return source_service_factory()
+        return SourceService(settings)
+
+    async def source_fetch(
+        payload: dict[str, Any],
+        context: JobContext,
+    ) -> dict[str, Any]:
+        site_or_url = payload.get("site_or_url")
+        if not isinstance(site_or_url, str) or not site_or_url.strip():
+            raise ValueError("source_fetch 任务缺少 site_or_url")
+        author = payload.get("author")
+        if author is not None and not isinstance(author, str):
+            raise ValueError("payload.author 必须是字符串")
+        root = payload.get("root")
+        if root is not None and not isinstance(root, str):
+            raise ValueError("payload.root 必须是字符串")
+        raw_profile = payload.get("profile")
+        if raw_profile is not None and not isinstance(raw_profile, str):
+            raise ValueError("任务 payload.profile 必须是字符串")
+        limit = payload.get("limit")
+        if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool)):
+            raise ValueError("payload.limit 必须是整数")
+        max_submit = payload.get("max_submit")
+        if max_submit is not None and (
+            not isinstance(max_submit, int) or isinstance(max_submit, bool)
+        ):
+            raise ValueError("payload.max_submit 必须是整数")
+        delay = payload.get("delay")
+        if delay is not None and (not isinstance(delay, (int, float)) or isinstance(delay, bool)):
+            raise ValueError("payload.delay 必须是数字")
+        skip_existing = bool(payload.get("skip_existing", True))
+        export = payload.get("export")
+        if export is not None and not isinstance(export, bool):
+            raise ValueError("payload.export 必须是布尔值")
+        raw_export_dir = payload.get("export_dir")
+        if raw_export_dir is not None and not isinstance(raw_export_dir, str):
+            raise ValueError("payload.export_dir 必须是字符串")
+        export_dir = Path(raw_export_dir) if raw_export_dir else None
+
+        if await context.cancelled():
+            return {"cancelled": True}
+
+        await context.report_progress(0.0, "开始采集列表")
+        service = get_source_service()
+
+        async def _progress(done: int, total: int) -> None:
+            ratio = (done / total) if total > 0 else 0.0
+            await context.report_progress(
+                min(ratio, _MAX_RUNNING_PROGRESS),
+                f"已提交 {done}/{total}",
+            )
+
+        database = Database(settings.database_url)
+        await database.init()
+        try:
+            catalog_repo = CatalogRepository(database.session_factory) if skip_existing else None
+            result = await service.fetch_and_submit(
+                site_or_url,
+                author,
+                root=root,
+                profile=raw_profile,
+                limit=limit,
+                max_submit=max_submit,
+                delay=float(delay) if delay is not None else None,
+                skip_existing=skip_existing,
+                export=export,
+                export_dir=export_dir,
+                catalog_repo=catalog_repo,
+                on_progress=_progress,
+                cancel_check=context.cancelled,
+            )
+        finally:
+            await database.dispose()
+
+        if await context.cancelled():
+            return {"cancelled": True, **result.to_dict()}
+        await context.report_progress(1.0, "采集入库完成")
+        return result.to_dict()
+
+    async def source_sync(
+        payload: dict[str, Any],
+        context: JobContext,
+    ) -> dict[str, Any]:
+        site = payload.get("site")
+        if site is not None and not isinstance(site, str):
+            raise ValueError("payload.site 必须是字符串")
+        raw_profile = payload.get("profile")
+        if raw_profile is not None and not isinstance(raw_profile, str):
+            raise ValueError("任务 payload.profile 必须是字符串")
+        limit = payload.get("limit")
+        if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool)):
+            raise ValueError("payload.limit 必须是整数")
+        max_submit = payload.get("max_submit")
+        if max_submit is not None and (
+            not isinstance(max_submit, int) or isinstance(max_submit, bool)
+        ):
+            raise ValueError("payload.max_submit 必须是整数")
+        delay = payload.get("delay")
+        if delay is not None and (not isinstance(delay, (int, float)) or isinstance(delay, bool)):
+            raise ValueError("payload.delay 必须是数字")
+        skip_existing = bool(payload.get("skip_existing", True))
+        export = payload.get("export")
+        if export is not None and not isinstance(export, bool):
+            raise ValueError("payload.export 必须是布尔值")
+        raw_export_dir = payload.get("export_dir")
+        if raw_export_dir is not None and not isinstance(raw_export_dir, str):
+            raise ValueError("payload.export_dir 必须是字符串")
+        export_dir = Path(raw_export_dir) if raw_export_dir else None
+
+        if await context.cancelled():
+            return {"cancelled": True}
+
+        await context.report_progress(0.0, "开始批量追更订阅")
+        service = get_source_service()
+
+        async def _creator_done(done: int, total: int, _res: Any) -> None:
+            ratio = (done / total) if total > 0 else 0.0
+            await context.report_progress(
+                min(ratio, _MAX_RUNNING_PROGRESS),
+                f"已同步订阅 {done}/{total}",
+            )
+
+        database = Database(settings.database_url)
+        await database.init()
+        try:
+            source_repo = SourceRepository(database.session_factory)
+            catalog_repo = CatalogRepository(database.session_factory) if skip_existing else None
+            results = await service.sync_creators(
+                source_repo,
+                site=site,
+                profile=raw_profile,
+                limit=limit,
+                max_submit=max_submit,
+                delay=float(delay) if delay is not None else None,
+                skip_existing=skip_existing,
+                export=export,
+                export_dir=export_dir,
+                catalog_repo=catalog_repo,
+                on_creator_done=_creator_done,
+                cancel_check=context.cancelled,
+            )
+        finally:
+            await database.dispose()
+
+        if await context.cancelled():
+            return {"cancelled": True, "creators": len(results)}
+        await context.report_progress(1.0, "批量追更完成")
+        return {
+            "creators": len(results),
+            "items": [r.to_dict() for r in results],
+            "summary": {
+                "fetched": sum(len(r.entries) for r in results),
+                "added": sum(sum(o.status == "added" for o in r.outcomes) for r in results),
+                "skipped": sum(sum(o.status == "skipped" for o in r.outcomes) for r in results),
+                "failed": sum(sum(o.status == "failed" for o in r.outcomes) for r in results),
+            },
+        }
+
     return {
         JobKind.TASK_IMPORT.value: task_import,
+        JobKind.SOURCE_FETCH.value: source_fetch,
+        JobKind.SOURCE_SYNC.value: source_sync,
         JobKind.UPLOAD.value: upload,
         JobKind.DOWNLOAD.value: download,
         JobKind.COMPRESS.value: compress,

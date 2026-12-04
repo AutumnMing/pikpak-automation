@@ -119,14 +119,20 @@ class LibraryService:
         items: list[tuple[str, str | None]],
         *,
         skip_existing: bool = True,
+        max_added: int | None = None,
         on_progress: Callable[[int, int], Awaitable[None]] | None = None,
         cancel_check: Callable[[], Awaitable[bool]] | None = None,
     ) -> list[AddOutcome]:
         """批量入库, 单条失败不影响其余; 同一目录只解析/创建一次."""
+        if max_added is not None and max_added < 1:
+            raise ValueError(f"max_added 必须大于等于 1，当前为 {max_added}")
         outcomes: list[AddOutcome] = []
         seen: set[str] = set()
+        added_count = 0
         total = len(items)
         for index, (url, to) in enumerate(items):
+            if max_added is not None and added_count >= max_added:
+                break
             if cancel_check is not None and await cancel_check():
                 break
             if on_progress is not None:
@@ -137,7 +143,10 @@ class LibraryService:
                 continue
             seen.add(key)
             try:
-                outcomes.append(await self.add(url, to=to, skip_existing=skip_existing))
+                outcome = await self.add(url, to=to, skip_existing=skip_existing)
+                outcomes.append(outcome)
+                if outcome.status == "added":
+                    added_count += 1
             except Exception as exc:
                 logger.warning("入库失败: %s: %s", url, exc)
                 outcomes.append(AddOutcome(url=key, status="failed", folder=to, error=str(exc)))

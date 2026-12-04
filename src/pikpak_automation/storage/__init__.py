@@ -9,8 +9,19 @@ from .catalog_repository import (
     FolderStat,
 )
 from .database import Database
-from .models import Base, CloudFile, CloudFileDetail, CloudNode, Job, Schedule, SyncRun, utcnow
+from .models import (
+    Base,
+    CloudFile,
+    CloudFileDetail,
+    CloudNode,
+    Creator,
+    Job,
+    Schedule,
+    SyncRun,
+    utcnow,
+)
 from .repository import JobRepository
+from .source_repository import SourceRepository
 
 __all__ = [
     "Base",
@@ -22,11 +33,13 @@ __all__ = [
     "CloudFile",
     "CloudFileDetail",
     "CloudNode",
+    "Creator",
     "Database",
     "FolderStat",
     "Job",
     "JobRepository",
     "Schedule",
+    "SourceRepository",
     "SyncRun",
     "utcnow",
 ]

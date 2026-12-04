@@ -18,6 +18,8 @@ class JobKind(StrEnum):
     COMPRESS = "compress"
     CATALOG_SYNC = "catalog_sync"
     TASK_IMPORT = "task_import"
+    SOURCE_FETCH = "source_fetch"
+    SOURCE_SYNC = "source_sync"
 
 
 class JobStatus(StrEnum):

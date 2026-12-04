@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pikpak_automation.core.config import Settings, get_settings
+from pikpak_automation.core.config import Settings, SiteConfig, get_settings
 
 
 class SettingsTests(unittest.TestCase):
@@ -49,6 +49,52 @@ class SettingsTests(unittest.TestCase):
             self.assertIs(get_settings(), get_settings())
         finally:
             get_settings.cache_clear()
+
+    def test_ytdlp_sites_yaml_and_lookup(self):
+        yaml_content = """
+ytdlp_path: D:/tools/yt-dlp.exe
+ytdlp_timeout: 90
+ytdlp_export_dir: D:/exports/ytdlp
+ytdlp_sites:
+  Pornhub:
+    url_template: "https://www.pornhub.com/model/{author}/videos"
+    root: "/Pornhub"
+    ytdlp_args: ["--sleep-requests", "2"]
+    profile: "myuyu"
+    default_limit: 20
+    submit_delay: 1.5
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.yaml"
+            path.write_text(yaml_content, encoding="utf-8")
+            with patch.dict(os.environ, {"PIKPAK_AUTOMATION_CONFIG": str(path)}):
+                settings = Settings()
+
+        self.assertEqual(settings.ytdlp_path, "D:/tools/yt-dlp.exe")
+        self.assertEqual(settings.ytdlp_timeout, 90.0)
+        self.assertEqual(settings.ytdlp_export_dir, Path("D:/exports/ytdlp"))
+        matched = settings.get_site_config("pornhub")
+        self.assertIsNotNone(matched)
+        assert matched is not None
+        key, cfg = matched
+        self.assertEqual(key, "Pornhub")
+        self.assertEqual(
+            cfg.build_url("anastangel"),
+            "https://www.pornhub.com/model/anastangel/videos",
+        )
+        self.assertEqual(cfg.root, "/Pornhub")
+        self.assertEqual(cfg.ytdlp_args, ["--sleep-requests", "2"])
+        self.assertEqual(cfg.profile, "myuyu")
+        self.assertEqual(cfg.default_limit, 20)
+        self.assertEqual(cfg.submit_delay, 1.5)
+
+    def test_site_config_validation(self):
+        with self.assertRaises(ValueError):
+            SiteConfig(url_template="https://example.com/{author}", profile="../bad")
+        with self.assertRaises(ValueError):
+            SiteConfig(url_template="https://example.com/{author}", default_limit=0)
+        with self.assertRaises(ValueError):
+            SiteConfig(url_template="https://example.com/{author}", submit_delay=-0.1)
 
 
 if __name__ == "__main__":

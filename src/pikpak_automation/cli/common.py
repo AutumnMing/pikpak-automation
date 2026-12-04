@@ -12,9 +12,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..adapters.pikpak.client import PikPakAuthenticationError, PikPakClient
 from ..adapters.pikpak.executor import CommandExecutor, CommandExecutorError
+from ..adapters.ytdlp import YtDlpError
 from ..core.config import Settings, get_settings
 from ..services.auth import AuthService, LoginFlowError
-from ..storage import CatalogRepository, Database, JobRepository
+from ..storage import CatalogRepository, Database, JobRepository, SourceRepository
 
 _active_profile: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "pk_active_profile",
@@ -41,7 +42,14 @@ def command_errors() -> Iterator[None]:
         typer.secho(f"错误：{exc}", fg=typer.colors.RED, err=True)
         typer.secho("请先运行 'pk login' 完成登录", fg=typer.colors.YELLOW, err=True)
         raise typer.Exit(code=1) from exc
-    except (CommandExecutorError, LoginFlowError, OSError, SQLAlchemyError, ValueError) as exc:
+    except (
+        CommandExecutorError,
+        LoginFlowError,
+        YtDlpError,
+        OSError,
+        SQLAlchemyError,
+        ValueError,
+    ) as exc:
         typer.secho(f"错误：{exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
 
@@ -64,6 +72,17 @@ async def catalog_repository(settings: Settings) -> AsyncIterator[CatalogReposit
     await database.init()
     try:
         yield CatalogRepository(database.session_factory)
+    finally:
+        await database.dispose()
+
+
+@contextlib.asynccontextmanager
+async def source_repository(settings: Settings) -> AsyncIterator[SourceRepository]:
+    """初始化数据库并返回创作者订阅仓储."""
+    database = Database(settings.database_url)
+    await database.init()
+    try:
+        yield SourceRepository(database.session_factory)
     finally:
         await database.dispose()
 
@@ -108,4 +127,5 @@ __all__ = [
     "job_repository",
     "set_active_profile",
     "sleep",
+    "source_repository",
 ]

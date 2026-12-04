@@ -18,6 +18,7 @@ from .commands.cron import cron_app
 from .commands.jobs import jobs_app
 from .commands.profile import profile_app
 from .commands.share import share_app
+from .commands.source import source_app
 from .commands.task import task_app
 from .commands.trash import trash_app
 
@@ -59,6 +60,7 @@ app.add_typer(task_app, name="task")
 app.add_typer(share_app, name="share")
 app.add_typer(catalog_app, name="catalog")
 app.add_typer(compress_app, name="compress")
+app.add_typer(source_app, name="source")
 
 # job: 本地异步任务队列 + 定时任务 (cron)
 jobs_app.add_typer(cron_app, name="cron")

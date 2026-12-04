@@ -5,6 +5,7 @@
 .env
 .env.*
 .env.example
+/config/settings.yaml
 
 # 会话与认证材料：cookie、token、keyring 导出
 *.cookie

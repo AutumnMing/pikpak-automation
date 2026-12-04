@@ -7,7 +7,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -25,6 +25,43 @@ def validate_profile_name(profile: str) -> str:
     if not _PROFILE_NAME_RE.match(profile):
         raise ValueError(f"非法的 profile 名称: {profile!r}，只允许字母、数字、下划线和连字符")
     return profile
+
+
+class SiteConfig(BaseModel):
+    """yt-dlp 站点模板配置."""
+
+    url_template: str
+    root: str = ""
+    ytdlp_args: list[str] = Field(default_factory=list)
+    profile: str | None = None
+    default_limit: int | None = None
+    max_submit: int | None = None
+    submit_delay: float = 0.0
+
+    @field_validator("profile")
+    @classmethod
+    def _validate_profile(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        return validate_profile_name(value)
+
+    @field_validator("default_limit", "max_submit")
+    @classmethod
+    def _validate_positive_limit(cls, value: int | None) -> int | None:
+        if value is not None and value < 1:
+            raise ValueError(f"抓取或提交上限必须大于等于 1，当前为 {value}")
+        return value
+
+    @field_validator("submit_delay")
+    @classmethod
+    def _validate_submit_delay(cls, value: float) -> float:
+        if value < 0:
+            raise ValueError(f"submit_delay 不能为负数，当前为 {value}")
+        return value
+
+    def build_url(self, author: str) -> str:
+        """根据作者标识拼接目标主页 URL."""
+        return self.url_template.format(author=author)
 
 
 class Settings(BaseSettings):
@@ -57,6 +94,11 @@ class Settings(BaseSettings):
     compress_volume_size: str | None = None
     compress_password: str | None = None
     compress_delete_source: bool = False
+    ytdlp_path: str | None = None
+    ytdlp_timeout: float | None = 120.0
+    ytdlp_export_dir: Path | None = None
+    ytdlp_max_submit: int | None = 10
+    ytdlp_sites: dict[str, SiteConfig] = Field(default_factory=dict)
 
     @field_validator("compress_format")
     @classmethod
@@ -103,6 +145,16 @@ class Settings(BaseSettings):
         if name is None:
             return None
         return (self.effective_profiles_dir / name).expanduser()
+
+    def get_site_config(self, site: str) -> tuple[str, SiteConfig] | None:
+        """按站点名查找配置（优先精确匹配, 否则忽略大小写匹配）."""
+        if site in self.ytdlp_sites:
+            return site, self.ytdlp_sites[site]
+        lowered = site.lower()
+        for key, cfg in self.ytdlp_sites.items():
+            if key.lower() == lowered:
+                return key, cfg
+        return None
 
     @classmethod
     def settings_customise_sources(
