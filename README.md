@@ -475,3 +475,35 @@ pk server serve --port 8765 --no-browser --no-worker
 
 - **文件浏览（`/`）**：逐层浏览云盘目录、面包屑导航、新建文件夹、重命名、批量删除、提交下载任务及填写本机路径提交上传任务。
 - **任务中心（`/jobs`）**：按状态筛选任务，每 2 秒自动轮询进度，支持取消未结束的任务。
+- **云下载（`/tasks`）**：提交单个磁力/HTTP 链接，或按清单批量导入（支持 Dry-Run 预览目标目录与查重、异步任务提交）。
+- **7z 压缩（`/compress`）**：选择本地源目录与输出目录、配置格式/级别/分卷/自动上传，提交后台压缩任务。
+- **账号与设置（`/settings`）**：查看当前 Profile、本地多账号凭证状态、`library_roots` 与 `pikpak`/`7z`/SQLite 环境诊断。
+
+## 桌面 GUI（`pk gui`）
+
+基于 `pywebview` + `pystray` 的纯 Python 桌面工作台，内嵌本机 FastAPI 与异步 Worker/Cron：
+
+1. 安装桌面依赖：
+
+```bash
+pip install -e ".[gui]"
+```
+
+2. 启动桌面工作台：
+
+```bash
+pk gui
+# 或使用无控制台脚本入口：
+pikpak-gui
+```
+
+- **原生文件/目录选择**：在桌面窗口内上传文件、选择下载目录或设置 7z 压缩源目录时，自动启用系统原生文件/文件夹选择弹窗（浏览器访问 `pk server serve` 时自动降级为文本路径输入）。
+- **系统托盘常驻**：点击窗口右上角关闭按钮将最小化到系统托盘，后台 Worker 与 Cron 调度继续运行；通过托盘菜单「退出应用」可优雅停机并结束进程。
+- **无控制台打包（Windows `--onedir --noconsole`）**：
+
+```bash
+pip install pyinstaller
+pyinstaller packaging/pikpak-gui.spec
+```
+
+打包产物位于 `dist/pikpak-gui/pikpak-gui.exe`，已内置 `web/templates` 与 `web/static` 静态资源。
