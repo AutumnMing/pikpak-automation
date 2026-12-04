@@ -1,0 +1,70 @@
+{% if error %}
+<div class="auth-banner" role="alert">{{ error }}</div>
+{% elif mode == "preview" %}
+<p class="summary-meta tabular-nums">
+  Dry-Run 预览：共 <strong>{{ items | length }}</strong> 条有效链接，其中检测到重复 <strong>{{ duplicate_count }}</strong> 条（未实际提交）
+</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 3rem;">#</th>
+        <th>目标目录</th>
+        <th>链接</th>
+        <th>查重状态</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in items %}
+      <tr>
+        <td class="tabular-nums">{{ loop.index }}</td>
+        <td class="mono">{{ item.to or "/" }}</td>
+        <td class="mono" style="word-break: break-all;">{{ item.url }}</td>
+        <td>
+          {% if item.duplicate %}
+          <span class="badge badge-warn">重复</span>
+          <span class="page-subtitle">{{ item.existing_text }}</span>
+          {% else %}
+          <span class="badge badge-ok">待入库</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% elif mode == "outcomes" %}
+<p class="summary-meta tabular-nums">
+  批量入库完成：新增 <strong>{{ added_count }}</strong>，跳过 <strong>{{ skipped_count }}</strong>，失败 <strong>{{ failed_count }}</strong>
+</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>状态</th>
+        <th>目标目录</th>
+        <th>链接</th>
+        <th>说明</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for o in outcomes %}
+      <tr>
+        <td>
+          {% if o.status == "added" %}
+          <span class="badge badge-ok">新增</span>
+          {% elif o.status == "skipped" %}
+          <span class="badge badge-warn">跳过</span>
+          {% else %}
+          <span class="badge badge-err">失败</span>
+          {% endif %}
+        </td>
+        <td class="mono">{{ o.folder or "/" }}</td>
+        <td class="mono" style="word-break: break-all;">{{ o.url }}</td>
+        <td>{{ o.detail }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}

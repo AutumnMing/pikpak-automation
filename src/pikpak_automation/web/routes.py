@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import time
 from pathlib import Path
 from typing import Annotated, Any
@@ -11,16 +12,21 @@ from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
+from ..adapters.pikpak.client import PikPakClient
+from ..adapters.sevenzip.runner import SevenZipNotFoundError, resolve_sevenzip_executable
 from ..core.config import Settings
 from ..services import AuthService, CatalogService
+from ..services.cloud_task_service import CloudTaskService
 from ..services.file_service import FileService
-from ..storage.catalog_repository import CatalogRepository
+from ..services.library_service import LibraryService, parse_import_lines
+from ..storage.catalog_repository import CatalogRepository, normalize_source_url
 from ..storage.models import Job
 from ..storage.repository import JobRepository
 from ..tasks import JobKind
 from .dependencies import (
     get_auth_service,
     get_file_service,
+    get_pikpak_client,
     get_templates,
     get_web_catalog_repository,
     get_web_repository,
@@ -31,6 +37,7 @@ router = APIRouter(include_in_schema=False)
 
 TemplatesDep = Annotated[Jinja2Templates, Depends(get_templates)]
 SettingsDep = Annotated[Settings, Depends(get_web_settings)]
+PikPakClientDep = Annotated[PikPakClient, Depends(get_pikpak_client)]
 FileServiceDep = Annotated[FileService, Depends(get_file_service)]
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 RepositoryDep = Annotated[JobRepository, Depends(get_web_repository)]
@@ -393,6 +400,38 @@ async def jobs_partial(
     return response
 
 
+@router.get("/ui/jobs/summary", response_class=HTMLResponse)
+async def jobs_summary_partial(
+    request: Request,
+    templates: TemplatesDep,
+    repository: RepositoryDep,
+) -> HTMLResponse:
+    """底部全局传输胶囊任务摘要片段."""
+    running = await repository.list_jobs(status="running", limit=50)
+    pending = await repository.list_jobs(status="pending", limit=50)
+    running_count = len(running)
+    pending_count = len(pending)
+    active_count = running_count + pending_count
+    avg_progress_pct = 0
+    latest_label = ""
+    if running_count > 0:
+        serialized_running = [_serialize_job(j) for j in running]
+        avg_progress_pct = round(sum(j["progress_pct"] for j in serialized_running) / running_count)
+        first = serialized_running[0]
+        latest_label = first["message"] or str(first["kind"])
+    return templates.TemplateResponse(
+        request,
+        "partials/jobs_summary.html",
+        {
+            "running_count": running_count,
+            "pending_count": pending_count,
+            "active_count": active_count,
+            "avg_progress_pct": avg_progress_pct,
+            "latest_label": latest_label,
+        },
+    )
+
+
 @router.post("/ui/jobs/{job_id}/cancel", response_class=HTMLResponse)
 async def cancel_job_action(
     request: Request,
@@ -500,5 +539,408 @@ async def library_page(
             "total_size_text": _format_bytes(sum(f.total_bytes for f in folders)),
             "results": results,
             "sorts": _LIBRARY_SORTS,
+        },
+    )
+
+
+_URL_PREFIXES = ("http://", "https://", "magnet:")
+
+
+def _list_local_profiles(settings: Settings) -> list[dict[str, Any]]:
+    """扫描本地多账号 profile 目录."""
+    base = settings.effective_profiles_dir
+    items: list[dict[str, Any]] = []
+    if not base.is_dir():
+        return items
+    for entry in sorted(base.iterdir(), key=lambda p: p.name):
+        if not entry.is_dir():
+            continue
+        has_oauth = (entry / ".credentials.json").is_file()
+        has_pat = (entry / ".pat.json").is_file()
+        items.append(
+            {
+                "name": entry.name,
+                "path": str(entry),
+                "default": entry.name == settings.default_profile,
+                "has_credentials": has_oauth or has_pat,
+            }
+        )
+    return items
+
+
+def _collect_diagnostics(settings: Settings, pikpak_client: PikPakClient) -> dict[str, Any]:
+    """收集 pikpak CLI、7z 与 SQLite 环境诊断信息."""
+    pikpak_path = settings.pikpak_cli_path or shutil.which("pikpak") or "未在 PATH 中找到"
+    pikpak_ok = False
+    pikpak_version = ""
+    pikpak_detail = ""
+    try:
+        pikpak_version = pikpak_client.version()
+        pikpak_ok = True
+    except Exception as exc:
+        pikpak_detail = str(exc)
+
+    sevenzip_ok = False
+    sevenzip_path = ""
+    sevenzip_detail = ""
+    try:
+        sevenzip_path = str(resolve_sevenzip_executable(settings.sevenzip_path))
+        sevenzip_ok = True
+    except SevenZipNotFoundError as exc:
+        sevenzip_detail = str(exc)
+
+    db_url = settings.database_url
+    db_path = db_url
+    db_exists = False
+    if ":///" in db_url:
+        raw_db_path = db_url.split(":///", 1)[1]
+        db_path = str(Path(raw_db_path))
+        db_exists = Path(raw_db_path).is_file()
+
+    return {
+        "pikpak_ok": pikpak_ok,
+        "pikpak_version": pikpak_version,
+        "pikpak_detail": pikpak_detail,
+        "pikpak_path": pikpak_path,
+        "sevenzip_ok": sevenzip_ok,
+        "sevenzip_path": sevenzip_path,
+        "sevenzip_detail": sevenzip_detail,
+        "db_path": db_path,
+        "db_exists": db_exists,
+    }
+
+
+@router.get("/tasks", response_class=HTMLResponse)
+async def tasks_page(
+    request: Request,
+    templates: TemplatesDep,
+    settings: SettingsDep,
+) -> HTMLResponse:
+    """云下载与批量导入整页."""
+    default_root = settings.library_roots[0] if settings.library_roots else ""
+    return templates.TemplateResponse(
+        request,
+        "tasks.html",
+        {
+            "active_page": "tasks",
+            "profile": settings.default_profile,
+            "default_root": default_root,
+        },
+    )
+
+
+@router.post("/ui/tasks/add", response_class=HTMLResponse)
+async def add_cloud_task_action(
+    request: Request,
+    templates: TemplatesDep,
+    settings: SettingsDep,
+    pikpak_client: PikPakClientDep,
+    catalog_repo: CatalogRepoDep,
+    url: str = Form(...),
+    to: str = Form(default=""),
+    skip_existing: bool = Form(default=False),
+) -> HTMLResponse:
+    """提交单个云下载任务."""
+    clean_url = url.strip()
+    if not clean_url or not clean_url.lower().startswith(_URL_PREFIXES):
+        return _toast_response(
+            templates,
+            request,
+            "请输入有效的 http/https/magnet 链接",
+            is_error=True,
+        )
+
+    clean_to = to.strip() or None
+    profile = settings.default_profile or "default"
+    try:
+        if clean_to or skip_existing:
+            library = LibraryService(
+                pikpak_client,
+                catalog_repo if skip_existing else None,
+                profile=profile,
+            )
+            outcome = await library.add(clean_url, to=clean_to, skip_existing=skip_existing)
+            if outcome.status == "skipped":
+                return _toast_response(
+                    templates,
+                    request,
+                    f"已跳过（索引中已存在）：{', '.join(outcome.existing)}",
+                )
+            task_id = outcome.task_id or "-"
+            folder_note = f"（目录：{outcome.folder}）" if outcome.folder else ""
+            return _toast_response(templates, request, f"已添加云下载任务：{task_id}{folder_note}")
+
+        result = await run_in_threadpool(CloudTaskService(pikpak_client).add, clean_url)
+        task_id = str(result.get("task_id") or "-")
+        return _toast_response(templates, request, f"已添加云下载任务：{task_id}")
+    except Exception as exc:
+        return _toast_response(templates, request, f"添加云下载失败: {exc}", is_error=True)
+
+
+@router.post("/ui/tasks/import/preview", response_class=HTMLResponse)
+async def preview_task_import_action(
+    request: Request,
+    templates: TemplatesDep,
+    settings: SettingsDep,
+    catalog_repo: CatalogRepoDep,
+    links_text: str = Form(default=""),
+    root: str = Form(default=""),
+    author: str = Form(default=""),
+    skip_existing: bool = Form(default=False),
+) -> HTMLResponse:
+    """Dry-Run 预览批量导入清单的目标目录与查重结果."""
+    try:
+        items = parse_import_lines(
+            links_text,
+            root=root.strip() or None,
+            default_author=author.strip() or None,
+        )
+    except ValueError as exc:
+        return templates.TemplateResponse(
+            request,
+            "partials/task_import_preview.html",
+            {"error": str(exc)},
+        )
+
+    if not items:
+        return templates.TemplateResponse(
+            request,
+            "partials/task_import_preview.html",
+            {"error": "清单中没有有效链接"},
+        )
+
+    profile = settings.default_profile or "default"
+    seen: set[str] = set()
+    preview_items: list[dict[str, Any]] = []
+    duplicate_count = 0
+
+    for url, to in items:
+        norm = normalize_source_url(url)
+        duplicate = False
+        existing_text = ""
+        if norm in seen:
+            duplicate = True
+            existing_text = "本批次重复"
+        else:
+            seen.add(norm)
+            if skip_existing:
+                hits = await catalog_repo.find_by_source_url(url, profile=profile)
+                if hits:
+                    duplicate = True
+                    existing_text = ", ".join(h.path for h in hits[:3])
+        if duplicate:
+            duplicate_count += 1
+        preview_items.append(
+            {
+                "url": url,
+                "to": to,
+                "duplicate": duplicate,
+                "existing_text": existing_text,
+            }
+        )
+
+    return templates.TemplateResponse(
+        request,
+        "partials/task_import_preview.html",
+        {
+            "mode": "preview",
+            "items": preview_items,
+            "duplicate_count": duplicate_count,
+        },
+    )
+
+
+@router.post("/ui/tasks/import", response_class=HTMLResponse)
+async def submit_task_import_action(
+    request: Request,
+    templates: TemplatesDep,
+    settings: SettingsDep,
+    repository: RepositoryDep,
+    pikpak_client: PikPakClientDep,
+    catalog_repo: CatalogRepoDep,
+    links_text: str = Form(default=""),
+    root: str = Form(default=""),
+    author: str = Form(default=""),
+    skip_existing: bool = Form(default=False),
+    as_job: bool = Form(default=False),
+) -> HTMLResponse:
+    """提交批量导入（作为异步任务或立即批量入库）."""
+    try:
+        items = parse_import_lines(
+            links_text,
+            root=root.strip() or None,
+            default_author=author.strip() or None,
+        )
+    except ValueError as exc:
+        return templates.TemplateResponse(
+            request,
+            "partials/task_import_preview.html",
+            {"error": str(exc)},
+        )
+
+    if not items:
+        return templates.TemplateResponse(
+            request,
+            "partials/task_import_preview.html",
+            {"error": "清单中没有有效链接"},
+        )
+
+    if as_job:
+        payload: dict[str, Any] = {
+            "items": [{"url": u, "to": t} for u, t in items],
+            "skip_existing": skip_existing,
+        }
+        if settings.default_profile:
+            payload["profile"] = settings.default_profile
+        job = await repository.create(kind=JobKind.TASK_IMPORT, payload=payload)
+        return _toast_response(
+            templates,
+            request,
+            f"已提交批量导入任务：{job.id}（共 {len(items)} 条）",
+        )
+
+    profile = settings.default_profile or "default"
+    library = LibraryService(
+        pikpak_client,
+        catalog_repo if skip_existing else None,
+        profile=profile,
+    )
+    outcomes = await library.add_many(items, skip_existing=skip_existing)
+    serialized = [
+        {
+            "url": o.url,
+            "status": o.status,
+            "folder": o.folder,
+            "detail": o.error
+            or (", ".join(o.existing) if o.existing else (o.task_id or o.folder or "")),
+        }
+        for o in outcomes
+    ]
+    return templates.TemplateResponse(
+        request,
+        "partials/task_import_preview.html",
+        {
+            "mode": "outcomes",
+            "outcomes": serialized,
+            "added_count": sum(1 for o in outcomes if o.status == "added"),
+            "skipped_count": sum(1 for o in outcomes if o.status == "skipped"),
+            "failed_count": sum(1 for o in outcomes if o.status == "failed"),
+        },
+    )
+
+
+@router.get("/compress", response_class=HTMLResponse)
+async def compress_page(
+    request: Request,
+    templates: TemplatesDep,
+    settings: SettingsDep,
+) -> HTMLResponse:
+    """本地 7z 批量压缩整页."""
+    return templates.TemplateResponse(
+        request,
+        "compress.html",
+        {
+            "active_page": "compress",
+            "profile": settings.default_profile,
+            "default_format": settings.compress_format,
+            "default_level": settings.compress_level,
+            "default_volume_size": settings.compress_volume_size or "",
+            "default_delete_source": settings.compress_delete_source,
+        },
+    )
+
+
+@router.post("/ui/compress", response_class=HTMLResponse)
+async def submit_compress_action(
+    request: Request,
+    templates: TemplatesDep,
+    settings: SettingsDep,
+    repository: RepositoryDep,
+    file_service: FileServiceDep,
+    source_dir: str = Form(...),
+    output_dir: str = Form(default=""),
+    fmt: str = Form(default="7z"),
+    level: int = Form(default=5),
+    volume_size: str = Form(default=""),
+    parent_id: str = Form(default=""),
+    overwrite: bool = Form(default=False),
+    delete_source: bool = Form(default=False),
+) -> HTMLResponse:
+    """校验参数并提交异步 7z 压缩任务."""
+    raw_src = source_dir.strip()
+    if not raw_src or not Path(raw_src).is_dir():
+        return _toast_response(
+            templates, request, f"源目录不存在或不是目录: {raw_src}", is_error=True
+        )
+
+    normalized_fmt = fmt.strip().lower()
+    if normalized_fmt not in {"7z", "zip"}:
+        return _toast_response(templates, request, f"不支持的压缩格式: {fmt}", is_error=True)
+
+    if not 0 <= level <= 9:
+        return _toast_response(
+            templates, request, f"压缩级别必须在 0-9 之间: {level}", is_error=True
+        )
+
+    clean_parent = parent_id.strip()
+    resolved_parent: str | None = None
+    if clean_parent:
+        if clean_parent.startswith("/"):
+            try:
+                resolved_parent = await run_in_threadpool(
+                    file_service.resolve_target,
+                    clean_parent,
+                    kind="folder",
+                )
+            except Exception as exc:
+                return _toast_response(
+                    templates,
+                    request,
+                    f"解析上传目标目录失败: {exc}",
+                    is_error=True,
+                )
+        else:
+            resolved_parent = clean_parent
+
+    payload: dict[str, Any] = {
+        "source_dir": raw_src,
+        "output_dir": output_dir.strip() or None,
+        "format": normalized_fmt,
+        "level": level,
+        "volume_size": volume_size.strip() or None,
+        "overwrite": overwrite,
+        "delete_source": delete_source,
+    }
+    if resolved_parent is not None:
+        upload_cfg: dict[str, Any] = {"parent_id": resolved_parent}
+        if settings.default_profile:
+            upload_cfg["profile"] = settings.default_profile
+        payload["upload"] = upload_cfg
+
+    job = await repository.create(kind=JobKind.COMPRESS, payload=payload)
+    return _toast_response(templates, request, f"已提交压缩任务：{job.id}")
+
+
+@router.get("/settings", response_class=HTMLResponse)
+async def settings_page(
+    request: Request,
+    templates: TemplatesDep,
+    settings: SettingsDep,
+    pikpak_client: PikPakClientDep,
+) -> HTMLResponse:
+    """账号与环境诊断整页."""
+    profiles = _list_local_profiles(settings)
+    diagnostics = await run_in_threadpool(_collect_diagnostics, settings, pikpak_client)
+    return templates.TemplateResponse(
+        request,
+        "settings.html",
+        {
+            "active_page": "settings",
+            "profile": settings.default_profile,
+            "active_profile": settings.default_profile,
+            "profiles_dir": str(settings.effective_profiles_dir),
+            "profiles": profiles,
+            "library_roots": settings.library_roots,
+            **diagnostics,
         },
     )

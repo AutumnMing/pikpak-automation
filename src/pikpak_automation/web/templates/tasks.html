@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+
+{% block title %}云下载 - PikPak 本机控制台{% endblock %}
+{% block page_title %}云下载{% endblock %}
+
+{% block content %}
+<section>
+  <div class="page-header">
+    <div>
+      <h2>云下载与批量导入</h2>
+      <p class="page-subtitle">提交单个磁力/HTTP 链接，或按清单批量导入并自动归档到作者目录</p>
+    </div>
+  </div>
+
+  <div class="panel-card">
+    <h3>单个云下载</h3>
+    <p class="panel-desc">支持磁力链接（magnet:）或 HTTP/HTTPS 链接，可选自动创建云端归档目录与本地索引查重</p>
+
+    <form hx-post="/ui/tasks/add"
+          hx-target="#toast"
+          hx-swap="innerHTML">
+      <div class="form-grid">
+        <div class="form-field form-field-full">
+          <label for="single-task-url">下载链接 *</label>
+          <input type="text"
+                 id="single-task-url"
+                 name="url"
+                 placeholder="magnet:?xt=urn:btih:... 或 https://..."
+                 required />
+        </div>
+
+        <div class="form-field form-field-full">
+          <label for="single-task-to">归档目录路径（可选，等价于 --to）</label>
+          <input type="text"
+                 id="single-task-to"
+                 name="to"
+                 placeholder="例如 /YouTube/某UP主（留空则保存到网盘根目录）" />
+        </div>
+
+        <div class="form-field form-field-full">
+          <label class="checkbox-row">
+            <input type="checkbox" name="skip_existing" value="true" />
+            <span>跳过本地索引中已存在的来源链接（--skip-existing，需先执行 catalog sync）</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="submit">提交云下载</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="panel-card">
+    <h3>批量清单导入</h3>
+    <p class="panel-desc">每行一条 <code>链接[ 作者]</code>（支持制表符或空格分隔作者名），<code>#</code> 开头为注释；可先执行 Dry-Run 预览目标目录与重复项</p>
+
+    <form id="batch-import-form"
+          hx-post="/ui/tasks/import"
+          hx-target="#import-preview-area"
+          hx-swap="innerHTML">
+      <div class="form-grid">
+        <div class="form-field form-field-full">
+          <label for="import-links-text">链接清单内容 *</label>
+          <textarea id="import-links-text"
+                    name="links_text"
+                    rows="7"
+                    placeholder="# 示例：&#10;https://example.com/video/123 作者A&#10;magnet:?xt=urn:btih:..."
+                    required></textarea>
+        </div>
+
+        <div class="form-field">
+          <label for="import-root">平台根目录（--root）</label>
+          <input type="text"
+                 id="import-root"
+                 name="root"
+                 value="{{ default_root }}"
+                 placeholder="例如 /Pornhub" />
+        </div>
+
+        <div class="form-field">
+          <label for="import-author">默认作者目录（--author）</label>
+          <input type="text"
+                 id="import-author"
+                 name="author"
+                 placeholder="清单未指定作者时使用" />
+        </div>
+
+        <div class="form-field form-field-full">
+          <label class="checkbox-row">
+            <input type="checkbox" name="skip_existing" value="true" checked />
+            <span>跳过本地索引中已有的来源链接（--skip-existing）</span>
+          </label>
+        </div>
+
+        <div class="form-field form-field-full">
+          <label class="checkbox-row">
+            <input type="checkbox" name="as_job" value="true" checked />
+            <span>作为后台异步任务提交（推荐，可在任务中心追踪进度与取消）</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="button"
+                class="outline secondary"
+                hx-post="/ui/tasks/import/preview"
+                hx-include="#batch-import-form"
+                hx-target="#import-preview-area"
+                hx-swap="innerHTML">Dry-Run 预览</button>
+        <button type="submit">提交批量导入</button>
+      </div>
+    </form>
+
+    <div id="import-preview-area" style="margin-top: 14px;"></div>
+  </div>
+</section>
+{% endblock %}

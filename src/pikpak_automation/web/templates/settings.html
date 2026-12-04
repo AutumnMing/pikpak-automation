@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+
+{% block title %}账号与设置 - PikPak 本机控制台{% endblock %}
+{% block page_title %}账号与设置{% endblock %}
+
+{% block content %}
+<section>
+  <div class="page-header">
+    <div>
+      <h2>账号与设置</h2>
+      <p class="page-subtitle">查看当前 Profile、本地多账号凭证状态、作者库根目录与运行环境诊断</p>
+    </div>
+  </div>
+
+  <div class="card-grid">
+    <div class="panel-card">
+      <h3>当前账号与环境诊断</h3>
+      <p class="panel-desc">运行期关键依赖与数据路径状态</p>
+
+      <div class="kv-list">
+        <div class="kv-row">
+          <span class="kv-label">当前激活 Profile</span>
+          <span class="kv-value"><code>{{ active_profile or "default (全局 ~/.pikpak)" }}</code></span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">pikpak CLI</span>
+          <span class="kv-value">
+            {% if pikpak_ok %}
+            <span class="badge badge-ok">可用</span>
+            <code class="mono">{{ pikpak_version }}</code>
+            {% else %}
+            <span class="badge badge-err">不可用</span>
+            <span class="page-subtitle">{{ pikpak_detail }}</span>
+            {% endif %}
+          </span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">pikpak 路径</span>
+          <span class="kv-value mono">{{ pikpak_path }}</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">7z 二进制</span>
+          <span class="kv-value">
+            {% if sevenzip_ok %}
+            <span class="badge badge-ok">可用</span>
+            <code class="mono">{{ sevenzip_path }}</code>
+            {% else %}
+            <span class="badge badge-err">未找到</span>
+            <span class="page-subtitle">{{ sevenzip_detail }}</span>
+            {% endif %}
+          </span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">SQLite 数据库</span>
+          <span class="kv-value">
+            {% if db_exists %}
+            <span class="badge badge-ok">已就绪</span>
+            {% else %}
+            <span class="badge badge-warn">未初始化</span>
+            {% endif %}
+            <code class="mono">{{ db_path }}</code>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-card">
+      <h3>作者库根目录（library_roots）</h3>
+      <p class="panel-desc">用于 <code>/library</code> 与批量导入的预设平台根目录</p>
+
+      {% if library_roots %}
+      <div class="kv-list">
+        {% for r in library_roots %}
+        <div class="kv-row">
+          <span class="mono">{{ r }}</span>
+          <a href="/library?root={{ r | urlencode }}" role="button" class="outline secondary btn-sm">浏览 →</a>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="empty-state">尚未配置 <code>library_roots</code>，可在 <code>config/settings.yaml</code> 中添加。</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="panel-card">
+    <h3>本地 Profiles（<code>{{ profiles_dir }}</code>）</h3>
+    <p class="panel-desc">通过 <code>pk --profile &lt;名称&gt; login</code> 创建或切换多账号隔离目录</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>名称</th>
+            <th>凭证状态</th>
+            <th>路径</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in profiles %}
+          <tr>
+            <td>
+              <code>{{ p.name }}</code>
+              {% if p.default %}
+              <span class="badge badge-info">默认</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if p.has_credentials %}
+              <span class="badge badge-ok">已登录凭证</span>
+              {% else %}
+              <span class="badge badge-warn">无凭证</span>
+              {% endif %}
+            </td>
+            <td class="mono">{{ p.path }}</td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="3" class="empty-state">暂无本地 profile（当前使用默认全局凭证）</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+{% endblock %}

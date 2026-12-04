@@ -8,6 +8,7 @@ from typing import cast
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
+from ..adapters.pikpak.client import PikPakClient
 from ..core.config import Settings, get_settings
 from ..services import AuthService
 from ..services.file_service import FileService
@@ -36,6 +37,14 @@ def get_web_repository(request: Request) -> JobRepository:
 def get_web_catalog_repository(request: Request) -> CatalogRepository:
     """获取本地索引仓库."""
     return cast(CatalogRepository, request.app.state.catalog_repository)
+
+
+def get_pikpak_client(request: Request) -> PikPakClient:
+    """构造同步 PikPakClient (供 run_in_threadpool 调用)."""
+    from ..cli.common import build_client
+
+    settings = get_web_settings(request)
+    return build_client(settings)
 
 
 def get_file_service(request: Request) -> FileService:
