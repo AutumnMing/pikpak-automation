@@ -176,6 +176,9 @@ class CatalogRepositoryTests(unittest.IsolatedAsyncioTestCase):
         by_url = await self.repo.find_by_source_url("https://example.com/v1")
         self.assertEqual(len(by_url), 2)
 
+        by_http = await self.repo.find_by_source_url("http://example.com/v1/")
+        self.assertEqual(len(by_http), 2)
+
         dups_hash = await self.repo.find_duplicates(by="hash")
         self.assertEqual(list(dups_hash.keys()), ["dup_hash"])
         self.assertEqual([item.id for item in dups_hash["dup_hash"]], ["f1", "f2"])

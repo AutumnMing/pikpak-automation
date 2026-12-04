@@ -79,6 +79,36 @@ class CatalogRecord:
     detail_synced_at: datetime | None = None
 
 
+def normalize_source_url(url: str) -> str:
+    """将来源链接归一化用于去重比较: 统一 http/https 协议头并去除末尾多余斜杠."""
+    stripped = url.strip()
+    lowered = stripped.lower()
+    if lowered.startswith(("http://", "https://")):
+        rest = stripped.split("://", 1)[1].rstrip("/")
+        return f"https://{rest}"
+    return stripped
+
+
+def source_url_variants(url: str) -> list[str]:
+    """生成来源链接的等价查询变体（兼容 http/https 与末尾斜杠差异）."""
+    stripped = url.strip()
+    if not stripped:
+        return []
+    lowered = stripped.lower()
+    if not lowered.startswith(("http://", "https://")):
+        return [stripped]
+    rest = stripped.split("://", 1)[1]
+    rest_no_slash = rest.rstrip("/")
+    candidates = [
+        stripped,
+        f"http://{rest}",
+        f"https://{rest}",
+        f"http://{rest_no_slash}",
+        f"https://{rest_no_slash}",
+    ]
+    return list(dict.fromkeys(candidates))
+
+
 @dataclass(frozen=True, slots=True)
 class CatalogStats:
     """本地索引库统计汇总."""
@@ -404,9 +434,9 @@ class CatalogRepository:
         profile: str = "default",
         include_trashed: bool = False,
     ) -> list[CatalogRecord]:
-        """按来源链接精确查找已保存的文件."""
-        target = url.strip()
-        if not target:
+        """按来源链接查找已保存的文件（兼容 http/https 协议与末尾斜杠差异）."""
+        variants = source_url_variants(url)
+        if not variants:
             raise ValueError("来源链接不能为空")
         stmt = (
             select(CloudNode, CloudFileDetail)
@@ -417,7 +447,7 @@ class CatalogRepository:
             )
             .where(
                 CloudNode.profile == profile,
-                CloudFileDetail.source_url == target,
+                CloudFileDetail.source_url.in_(variants),
             )
         )
         if not include_trashed:

@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from ..adapters.pikpak.client import PikPakClient
-from ..storage.catalog_repository import CatalogRepository
+from ..storage.catalog_repository import CatalogRepository, normalize_source_url
 from .cloud_task_service import CloudTaskService
 from .file_service import FileService
 
@@ -138,10 +138,11 @@ class LibraryService:
             if on_progress is not None:
                 await on_progress(index, total)
             key = url.strip()
-            if key in seen:
+            norm_key = normalize_source_url(key)
+            if norm_key in seen:
                 outcomes.append(AddOutcome(url=key, status="skipped", existing=["(本批次重复)"]))
                 continue
-            seen.add(key)
+            seen.add(norm_key)
             try:
                 outcome = await self.add(url, to=to, skip_existing=skip_existing)
                 outcomes.append(outcome)
