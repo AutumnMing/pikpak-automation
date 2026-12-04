@@ -35,10 +35,18 @@ dev = [
     "ruff==0.17.5",
     "mypy==1.20.2",
 ]
+gui = [
+    "pywebview>=5.3",
+    "pystray>=0.19",
+    "pillow>=11.0",
+]
 
 [project.scripts]
 pk = "pikpak_automation.cli.main:run"
 pikpak-automation = "pikpak_automation.cli.main:run"
+
+[project.gui-scripts]
+pikpak-gui = "pikpak_automation.gui.app:main"
 
 [tool.setuptools]
 include-package-data = false

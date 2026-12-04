@@ -74,6 +74,7 @@ runtime.register(server_app)
 app.add_typer(server_app, name="server")
 
 app.add_typer(profile_app, name="profile")
+app.command()(runtime.gui)
 
 # ---- 旧命令兼容别名（隐藏，不出现在 --help）----
 _before = len(app.registered_commands)
