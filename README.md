@@ -208,6 +208,7 @@ GitHub Actions（[.github/workflows/ci.yml](.github/workflows/ci.yml)）会在 p
 
 ## 文档索引
 
+- CLI 使用说明书：[docs/cli-guide.md](docs/cli-guide.md)
 - 架构设计：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 项目知识库：[docs/project-knowledge-base.md](docs/project-knowledge-base.md)
 - 云盘文件信息与存储方案：[docs/pikpak-file-knowledge-base.md](docs/pikpak-file-knowledge-base.md)
