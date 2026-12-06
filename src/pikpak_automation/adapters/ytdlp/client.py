@@ -6,9 +6,11 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import shutil
 import subprocess
 from collections.abc import Iterable, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,11 +31,15 @@ _JSONL_TEMPLATE = (
 _DETAIL_JSONL_TEMPLATE = (
     '{"platform": %(extractor_key)j, "video_id": %(id)j, "title": %(title)j, '
     '"webpage_url": %(webpage_url)j, "uploader": %(uploader)j, '
-    '"upload_date": %(upload_date)j, "duration": %(duration|0)d, '
+    '"upload_date": %(upload_date)j, "timestamp": %(timestamp)j, "duration": %(duration|0)d, '
     '"view_count": %(view_count|0)d, "like_count": %(like_count|0)d, '
     '"comment_count": %(comment_count|0)d, "tags": %(tags)j, '
     '"categories": %(categories)j, "thumbnail": %(thumbnail)j}'
 )
+
+_INVALID_ID_CHARS_RE = re.compile(r'[\\/:*?"<>|\s]+')
+_STANDARD_NAME_RE = re.compile(r"^\d{8}_\d{6}_([^/\\]+?)(?:\.[^./\\]+)?$")
+_TITLE_NORM_RE = re.compile(r"[\W_]+", re.UNICODE)
 
 
 def _clean_str(value: Any, *, default: str = "") -> str:
@@ -53,6 +59,51 @@ def _clean_int(value: Any) -> int:
         return max(0, int(value))
     except (TypeError, ValueError):
         return 0
+
+
+def _clean_optional_int(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        parsed = int(float(value))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def sanitize_video_id(video_id: str) -> str:
+    """将平台视频 ID 清洗为安全的文件名片段."""
+    cleaned = _INVALID_ID_CHARS_RE.sub("_", video_id.strip()).strip("_")
+    return cleaned or "unknown"
+
+
+def format_video_stem(
+    *,
+    video_id: str,
+    upload_timestamp: int | None = None,
+    upload_date: str | None = None,
+) -> str:
+    """生成 `<YYYYMMDD>_<HHMMSS>_<video_id>` 标准文件主名（不含扩展名）."""
+    ts_part = "00000000_000000"
+    if upload_timestamp is not None and upload_timestamp > 0:
+        try:
+            ts_part = datetime.fromtimestamp(upload_timestamp).strftime("%Y%m%d_%H%M%S")
+        except (OSError, OverflowError, ValueError):
+            ts_part = "00000000_000000"
+    elif upload_date and len(upload_date.strip()) == 8 and upload_date.strip().isdigit():
+        ts_part = f"{upload_date.strip()}_000000"
+    return f"{ts_part}_{sanitize_video_id(video_id)}"
+
+
+def extract_standard_video_id(filename: str) -> str | None:
+    """从规范命名的文件名中提取 video_id, 不匹配返回 None."""
+    match = _STANDARD_NAME_RE.match(filename.strip())
+    return match.group(1) if match else None
+
+
+def normalize_title_for_match(title: str) -> str:
+    """将视频标题或旧文件名主干归一化, 用于存量文件精确反查匹配."""
+    return _TITLE_NORM_RE.sub("", title.strip().lower())
 
 
 def _clean_str_list(value: Any) -> list[str]:
@@ -111,6 +162,7 @@ def parse_detail_lines(lines: Iterable[str]) -> list[YtDlpVideoDetail]:
             continue
         platform = _clean_str(payload.get("platform"), default="unknown").lower()
         upload_date = _clean_str(payload.get("upload_date")) or None
+        upload_timestamp = _clean_optional_int(payload.get("timestamp"))
         thumbnail = _clean_str(payload.get("thumbnail")) or None
         details.append(
             YtDlpVideoDetail(
@@ -120,6 +172,7 @@ def parse_detail_lines(lines: Iterable[str]) -> list[YtDlpVideoDetail]:
                 webpage_url=webpage_url,
                 uploader=_clean_str(payload.get("uploader")),
                 upload_date=upload_date,
+                upload_timestamp=upload_timestamp,
                 duration=_clean_int(payload.get("duration")),
                 view_count=_clean_int(payload.get("view_count")),
                 like_count=_clean_int(payload.get("like_count")),

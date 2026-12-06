@@ -203,6 +203,8 @@ class SourceRepository:
             extra_data["categories"] = detail.categories
         if detail.uploader:
             extra_data["uploader"] = detail.uploader
+        if detail.upload_timestamp is not None:
+            extra_data["upload_timestamp"] = detail.upload_timestamp
 
         insert_stmt = sqlite_insert(Video).values(
             platform=detail.platform,

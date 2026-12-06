@@ -37,6 +37,7 @@ class YtDlpVideoDetail:
     webpage_url: str
     uploader: str = ""
     upload_date: str | None = None
+    upload_timestamp: int | None = None
     duration: int = 0
     view_count: int = 0
     like_count: int = 0

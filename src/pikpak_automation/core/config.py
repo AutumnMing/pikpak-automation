@@ -37,6 +37,7 @@ class SiteConfig(BaseModel):
     default_limit: int | None = None
     max_submit: int | None = None
     submit_delay: float = 0.0
+    rename_by_id: bool | None = None
 
     @field_validator("profile")
     @classmethod
@@ -100,6 +101,7 @@ class Settings(BaseSettings):
     ytdlp_max_submit: int | None = 10
     ytdlp_track_metadata: bool = False
     ytdlp_auto_update: bool = False
+    ytdlp_rename_by_id: bool = True
     ytdlp_sites: dict[str, SiteConfig] = Field(default_factory=dict)
 
     @field_validator("compress_format")
