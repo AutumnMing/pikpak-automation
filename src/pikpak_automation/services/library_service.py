@@ -91,6 +91,7 @@ class LibraryService:
         *,
         to: str | None = None,
         skip_existing: bool = False,
+        video_id: str | None = None,
     ) -> AddOutcome:
         """添加一条云下载任务; 目标目录不存在会自动创建. 失败时抛出异常."""
         url = url.strip()
@@ -100,6 +101,8 @@ class LibraryService:
             if self._repo is None:
                 raise ValueError("skip_existing 需要本地索引库")
             hits = await self._repo.find_by_source_url(url, profile=self._profile)
+            if not hits and video_id:
+                hits = await self._repo.find_by_video_id(video_id, profile=self._profile)
             if hits:
                 return AddOutcome(url=url, status="skipped", existing=[h.path for h in hits])
 
@@ -120,6 +123,7 @@ class LibraryService:
         *,
         skip_existing: bool = True,
         max_added: int | None = None,
+        video_ids: dict[str, str] | None = None,
         on_progress: Callable[[int, int], Awaitable[None]] | None = None,
         cancel_check: Callable[[], Awaitable[bool]] | None = None,
     ) -> list[AddOutcome]:
@@ -143,8 +147,16 @@ class LibraryService:
                 outcomes.append(AddOutcome(url=key, status="skipped", existing=["(本批次重复)"]))
                 continue
             seen.add(norm_key)
+            vid = None
+            if video_ids is not None:
+                vid = video_ids.get(norm_key) or video_ids.get(key)
             try:
-                outcome = await self.add(url, to=to, skip_existing=skip_existing)
+                outcome = await self.add(
+                    url,
+                    to=to,
+                    skip_existing=skip_existing,
+                    video_id=vid,
+                )
                 outcomes.append(outcome)
                 if outcome.status == "added":
                     added_count += 1

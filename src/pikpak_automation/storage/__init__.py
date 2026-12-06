@@ -16,12 +16,14 @@ from .models import (
     CloudNode,
     Creator,
     Job,
+    PendingRename,
     Schedule,
     SyncRun,
     Video,
     VideoMetric,
     utcnow,
 )
+from .rename_repository import RenameRepository
 from .repository import JobRepository
 from .source_repository import SourceRepository, VideoStatRow
 
@@ -40,6 +42,8 @@ __all__ = [
     "FolderStat",
     "Job",
     "JobRepository",
+    "PendingRename",
+    "RenameRepository",
     "Schedule",
     "SourceRepository",
     "SyncRun",

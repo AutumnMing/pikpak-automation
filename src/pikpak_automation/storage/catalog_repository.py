@@ -457,6 +457,64 @@ class CatalogRepository:
             rows = (await session.execute(stmt)).all()
         return [_pair_to_record(node, detail) for node, detail in rows]
 
+    async def find_by_video_id(
+        self,
+        video_id: str,
+        *,
+        profile: str = "default",
+        include_trashed: bool = False,
+    ) -> list[CatalogRecord]:
+        """按平台唯一 video_id 查找文件名已规范化保存的文件."""
+        cleaned = video_id.strip()
+        if not cleaned:
+            return []
+        pattern = f"%_{_escape_like(cleaned)}%"
+        stmt = (
+            select(CloudNode, CloudFileDetail)
+            .outerjoin(
+                CloudFileDetail,
+                (CloudNode.profile == CloudFileDetail.profile)
+                & (CloudNode.id == CloudFileDetail.id),
+            )
+            .where(
+                CloudNode.profile == profile,
+                CloudNode.kind == "file",
+                CloudNode.name.like(pattern, escape="\\"),
+            )
+        )
+        if not include_trashed:
+            stmt = stmt.where(CloudNode.trashed.is_(False))
+        stmt = stmt.order_by(CloudNode.path)
+        async with self._session_factory() as session:
+            rows = (await session.execute(stmt)).all()
+        from ..adapters.ytdlp.client import extract_standard_video_id
+
+        return [
+            _pair_to_record(node, detail)
+            for node, detail in rows
+            if extract_standard_video_id(node.name) == cleaned
+        ]
+
+    async def update_file_name(
+        self,
+        file_id: str,
+        new_name: str,
+        *,
+        profile: str = "default",
+    ) -> bool:
+        """在本地索引库中同步更新文件名称与路径."""
+        async with self._session_factory() as session:
+            node = await session.get(CloudNode, (profile, file_id))
+            if node is None:
+                return False
+            old_path = node.path.rstrip("/")
+            parent_path = old_path.rsplit("/", 1)[0] if "/" in old_path else ""
+            node.name = new_name
+            node.path = f"{parent_path}/{new_name}" if parent_path else f"/{new_name}"
+            node.last_seen_at = utcnow()
+            await session.commit()
+            return True
+
     async def find_duplicates(
         self,
         *,

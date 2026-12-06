@@ -12,12 +12,14 @@ from typing import Any
 
 from ..adapters.pikpak.client import PikPakClient
 from ..adapters.pikpak.executor import CommandExecutor
-from ..adapters.ytdlp import YtDlpClient, YtDlpEntry
+from ..adapters.ytdlp import YtDlpClient, YtDlpEntry, format_video_stem
 from ..core.config import Settings, validate_profile_name
-from ..storage.catalog_repository import CatalogRepository
+from ..storage.catalog_repository import CatalogRepository, normalize_source_url
 from ..storage.models import Creator
+from ..storage.rename_repository import RenameRepository
 from ..storage.source_repository import SourceRepository, needs_detail_refresh
 from .library_service import AddOutcome, LibraryService, join_target
+from .rename_service import ReconcileOutcome, RenameService
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +57,7 @@ class ResolvedSource:
     max_submit: int | None
     submit_delay: float
     ytdlp_args: tuple[str, ...] = ()
+    rename_by_id: bool = True
 
     @property
     def catalog_profile(self) -> str:
@@ -75,12 +78,14 @@ class SourceFetchResult:
     exported_file: Path | None = None
     dry_run: bool = False
     tracked_videos: int = 0
+    reconcile_outcomes: list[ReconcileOutcome] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "source": self.source.to_dict(),
             "entries": [asdict(entry) for entry in self.entries],
             "outcomes": [outcome.to_dict() for outcome in self.outcomes],
+            "reconcile_outcomes": [r.to_dict() for r in self.reconcile_outcomes],
             "exported_file": str(self.exported_file) if self.exported_file else None,
             "dry_run": self.dry_run,
             "tracked_videos": self.tracked_videos,
@@ -90,6 +95,7 @@ class SourceFetchResult:
                 "added": sum(o.status == "added" for o in self.outcomes),
                 "skipped": sum(o.status == "skipped" for o in self.outcomes),
                 "failed": sum(o.status == "failed" for o in self.outcomes),
+                "renamed": sum(r.status == "done" for r in self.reconcile_outcomes),
             },
         }
 
@@ -139,6 +145,7 @@ class SourceService:
         limit: int | None = None,
         max_submit: int | None = None,
         delay: float | None = None,
+        rename_by_id: bool | None = None,
         creator: Creator | None = None,
     ) -> ResolvedSource:
         """解析站点模板或直接 URL, 返回完整采集上下文."""
@@ -167,6 +174,11 @@ class SourceService:
             )
             effective_delay = delay if delay is not None else 0.0
             site_name = creator.site if creator else "custom"
+            effective_rename = (
+                rename_by_id
+                if rename_by_id is not None
+                else self._settings.ytdlp_rename_by_id
+            )
             return ResolvedSource(
                 site=site_name,
                 author=effective_author,
@@ -178,6 +190,7 @@ class SourceService:
                 max_submit=effective_max_submit,
                 submit_delay=effective_delay,
                 ytdlp_args=(),
+                rename_by_id=effective_rename,
             )
 
         matched = self._settings.get_site_config(target)
@@ -226,6 +239,15 @@ class SourceService:
             )
         )
         effective_delay = delay if delay is not None else site_cfg.submit_delay
+        effective_rename = (
+            rename_by_id
+            if rename_by_id is not None
+            else (
+                site_cfg.rename_by_id
+                if site_cfg.rename_by_id is not None
+                else self._settings.ytdlp_rename_by_id
+            )
+        )
         return ResolvedSource(
             site=site_key,
             author=effective_author,
@@ -237,6 +259,7 @@ class SourceService:
             max_submit=effective_max_submit,
             submit_delay=effective_delay,
             ytdlp_args=tuple(site_cfg.ytdlp_args),
+            rename_by_id=effective_rename,
         )
 
     def export_entries(
@@ -279,9 +302,12 @@ class SourceService:
         export: bool | None = None,
         export_dir: Path | None = None,
         track_metadata: bool | None = None,
+        rename_by_id: bool | None = None,
+        wait_rename: float = 0.0,
         creator: Creator | None = None,
         source_repo: SourceRepository | None = None,
         catalog_repo: CatalogRepository | None = None,
+        rename_repo: RenameRepository | None = None,
         on_progress: Callable[[int, int], Awaitable[None]] | None = None,
         cancel_check: Callable[[], Awaitable[bool]] | None = None,
     ) -> SourceFetchResult:
@@ -294,6 +320,7 @@ class SourceService:
             limit=limit,
             max_submit=max_submit,
             delay=delay,
+            rename_by_id=rename_by_id,
             creator=creator,
         )
         entries = await self._ytdlp.afetch_playlist(
@@ -340,6 +367,11 @@ class SourceService:
         client = self._client_factory(source.profile)
         library = LibraryService(client, catalog_repo, profile=source.catalog_profile)
         items = [(entry.webpage_url, source.target_folder) for entry in entries]
+        video_ids = {
+            normalize_source_url(entry.webpage_url): entry.video_id
+            for entry in entries
+            if entry.video_id
+        }
 
         async def _progress(index: int, total: int) -> None:
             if source.submit_delay > 0 and index > 0:
@@ -351,17 +383,119 @@ class SourceService:
             items,
             skip_existing=skip_existing,
             max_added=source.max_submit,
+            video_ids=video_ids,
             on_progress=_progress,
             cancel_check=cancel_check,
         )
+
+        reconcile_outcomes: list[ReconcileOutcome] = []
+        if source.rename_by_id and rename_repo is not None:
+            reconcile_outcomes = await self._enqueue_and_reconcile(
+                client=client,
+                source=source,
+                entries=entries,
+                outcomes=outcomes,
+                source_repo=source_repo,
+                catalog_repo=catalog_repo,
+                rename_repo=rename_repo,
+                wait_rename=wait_rename,
+                cancel_check=cancel_check,
+            )
+
         return SourceFetchResult(
             source=source,
             entries=entries,
             outcomes=outcomes,
+            reconcile_outcomes=reconcile_outcomes,
             exported_file=exported_file,
             dry_run=False,
             tracked_videos=tracked_videos,
         )
+
+    async def _enqueue_and_reconcile(
+        self,
+        *,
+        client: PikPakClient,
+        source: ResolvedSource,
+        entries: list[YtDlpEntry],
+        outcomes: list[AddOutcome],
+        source_repo: SourceRepository | None,
+        catalog_repo: CatalogRepository | None,
+        rename_repo: RenameRepository,
+        wait_rename: float,
+        cancel_check: Callable[[], Awaitable[bool]] | None,
+    ) -> list[ReconcileOutcome]:
+        entry_by_url = {normalize_source_url(e.webpage_url): e for e in entries}
+        added_pairs = [
+            (o, entry_by_url.get(normalize_source_url(o.url)))
+            for o in outcomes
+            if o.status == "added" and o.task_id
+        ]
+        if not added_pairs:
+            return []
+
+        known_map = {}
+        if source_repo is not None:
+            keys = [(e.platform, e.video_id) for _, e in added_pairs if e is not None and e.video_id]
+            known_map = await source_repo.get_videos_map(keys)
+
+        added_task_ids: set[str] = set()
+        for outcome, entry in added_pairs:
+            if entry is None or not entry.video_id or not outcome.task_id:
+                continue
+            upload_ts: int | None = None
+            upload_date: str | None = None
+            known = known_map.get((entry.platform, entry.video_id))
+            if known is not None:
+                upload_date = known.upload_date
+                raw_ts = (known.extra_data or {}).get("upload_timestamp")
+                if isinstance(raw_ts, int) and raw_ts > 0:
+                    upload_ts = raw_ts
+            if upload_ts is None and upload_date is None:
+                try:
+                    detail = await self._ytdlp.afetch_video_detail(
+                        entry.webpage_url,
+                        extra_args=source.ytdlp_args,
+                    )
+                    if detail is not None:
+                        upload_ts = detail.upload_timestamp
+                        upload_date = detail.upload_date
+                        if source_repo is not None:
+                            await source_repo.record_video_snapshot(detail)
+                except Exception as exc:
+                    logger.debug("获取视频时间信息失败 (%s): %s", entry.webpage_url, exc)
+
+            stem = format_video_stem(
+                video_id=entry.video_id,
+                upload_timestamp=upload_ts,
+                upload_date=upload_date,
+            )
+            await rename_repo.enqueue(
+                task_id=outcome.task_id,
+                profile=source.catalog_profile,
+                platform=entry.platform,
+                video_id=entry.video_id,
+                target_stem=stem,
+                folder_id=outcome.folder_id,
+                source_url=entry.webpage_url,
+            )
+            added_task_ids.add(outcome.task_id)
+
+        if not added_task_ids:
+            return []
+        rename_svc = RenameService(
+            client,
+            rename_repo=rename_repo,
+            catalog_repo=catalog_repo,
+            profile=source.catalog_profile,
+        )
+        if wait_rename > 0:
+            return await rename_svc.wait_and_reconcile(
+                added_task_ids,
+                timeout=wait_rename,
+                cancel_check=cancel_check,
+            )
+        return await rename_svc.reconcile_pending(task_ids=added_task_ids)
 
     async def _track_entries_metadata(
         self,
@@ -421,7 +555,10 @@ class SourceService:
         export: bool | None = None,
         export_dir: Path | None = None,
         track_metadata: bool | None = None,
+        rename_by_id: bool | None = None,
+        wait_rename: float = 0.0,
         catalog_repo: CatalogRepository | None = None,
+        rename_repo: RenameRepository | None = None,
         on_creator_done: Callable[[int, int, SourceFetchResult], Awaitable[None]] | None = None,
         cancel_check: Callable[[], Awaitable[bool]] | None = None,
     ) -> list[SourceFetchResult]:
@@ -455,9 +592,12 @@ class SourceService:
                 export=export,
                 export_dir=export_dir,
                 track_metadata=track_metadata,
+                rename_by_id=rename_by_id,
+                wait_rename=wait_rename,
                 creator=creator,
                 source_repo=source_repo,
                 catalog_repo=catalog_repo,
+                rename_repo=rename_repo,
                 cancel_check=cancel_check,
             )
             if not dry_run:

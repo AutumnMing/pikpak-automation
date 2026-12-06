@@ -296,3 +296,33 @@ class SyncRun(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+
+
+class PendingRename(Base):
+    """离线下载任务完成后的待重命名记录."""
+
+    __tablename__ = "pending_renames"
+    __table_args__ = (
+        Index("ix_pending_renames_status_profile", "status", "profile"),
+    )
+
+    task_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    profile: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    platform: Mapped[str] = mapped_column(String(32), default="")
+    video_id: Mapped[str] = mapped_column(String(128), index=True)
+    target_stem: Mapped[str] = mapped_column(String(256))
+    folder_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    file_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    new_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        onupdate=utcnow,
+    )

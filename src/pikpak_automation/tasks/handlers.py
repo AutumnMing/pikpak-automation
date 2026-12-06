@@ -21,7 +21,7 @@ from ..services.compress_service import CompressService, delete_local_path
 from ..services.library_service import LibraryService
 from ..services.source_service import SourceService
 from ..services.transfer_service import TransferCancelled, TransferService
-from ..storage import CatalogRepository, Database, SourceRepository
+from ..storage import CatalogRepository, Database, RenameRepository, SourceRepository
 from .models import JobContext, JobHandler, JobKind
 
 logger = logging.getLogger(__name__)
@@ -460,6 +460,7 @@ def build_builtin_handlers(
                 track_metadata if track_metadata is not None else settings.ytdlp_track_metadata
             )
             source_repo = SourceRepository(database.session_factory) if should_track else None
+            rename_repo = RenameRepository(database.session_factory)
             result = await service.fetch_and_submit(
                 site_or_url,
                 author,
@@ -474,6 +475,7 @@ def build_builtin_handlers(
                 track_metadata=track_metadata,
                 source_repo=source_repo,
                 catalog_repo=catalog_repo,
+                rename_repo=rename_repo,
                 on_progress=_progress,
                 cancel_check=context.cancelled,
             )
@@ -536,6 +538,7 @@ def build_builtin_handlers(
         try:
             source_repo = SourceRepository(database.session_factory)
             catalog_repo = CatalogRepository(database.session_factory) if skip_existing else None
+            rename_repo = RenameRepository(database.session_factory)
             results = await service.sync_creators(
                 source_repo,
                 site=site,
@@ -548,6 +551,7 @@ def build_builtin_handlers(
                 export_dir=export_dir,
                 track_metadata=track_metadata,
                 catalog_repo=catalog_repo,
+                rename_repo=rename_repo,
                 on_creator_done=_creator_done,
                 cancel_check=context.cancelled,
             )
