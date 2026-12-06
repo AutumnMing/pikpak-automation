@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import http.server
+import re
 import sys
 import threading
 from pathlib import Path
@@ -213,11 +214,16 @@ def test_tray_missing_dependency_error() -> None:
         tray.build_menu()
 
 
-def test_create_tray_icon_image_and_tray_edge_cases() -> None:
+def test_create_tray_icon_image_with_pillow() -> None:
+    pytest.importorskip("PIL")
     img = create_tray_icon_image(size=64)
     assert img.mode == "RGBA"
     assert img.size == (64, 64)
-    assert any(px[3] > 0 for px in img.get_flattened_data())
+    pixels = img.get_flattened_data() if hasattr(img, "get_flattened_data") else img.getdata()
+    assert any(px[3] > 0 for px in pixels)
+
+
+def test_tray_edge_cases() -> None:
 
     # window=None / on_exit=None / stop before start
     tray_none = TrayController(pystray_module=_fake_pystray_module(), icon_factory=lambda: object())
@@ -404,9 +410,10 @@ def test_cli_gui_help() -> None:
     runner = CliRunner()
     result = runner.invoke(cli_app, ["gui", "--help"])
     assert result.exit_code == 0
-    assert "--no-worker" in result.output
-    assert "--workers" in result.output
-    assert "--profile" in result.output
+    plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", result.output)
+    assert "--no-worker" in plain
+    assert "--workers" in plain
+    assert "--profile" in plain
 
 
 def test_cli_gui_invokes_run_gui() -> None:
