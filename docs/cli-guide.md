@@ -61,7 +61,7 @@ pk file download "/Movies/demo.mp4"
 | 主命令 | 职责说明 | 常用子命令 |
 |---|---|---|
 | `pk login` / `pk status` | 设备码登录、查看登录状态 | — |
-| `pk file` | 云端文件与目录管理 | `ls` `get` `find` `tree` `du` `sync` `upload` `download` `mkdir` `mv` `cp` `rename` `rm` `trash` |
+| `pk file` | 云端文件与目录管理 | `ls` `browse` `get` `find` `tree` `du` `sync` `upload` `download` `mkdir` `mv` `cp` `rename` `rm` `trash` |
 | `pk task` | 云下载（磁力/HTTP）与批量导入 | `add` `import` `ls` `get` `watch` `rm` |
 | `pk catalog` | 云端文件本地 SQLite 索引库 | `sync` `search` `check-url` `dupes` `cleanup` `stats` `show` `tree` |
 | `pk compress` | 本机 7-Zip 批量压缩与自动上传 | `run` `submit` |
@@ -97,6 +97,14 @@ pk profile rm backup
 ### 案例 2：文件浏览、搜索与批量整理
 
 ```powershell
+# 交互式浏览云端目录（默认每页 20 条，支持编号进入目录、n/p 翻页、f 过滤、d 批量下载、out 切换保存路径）
+pk file browse "/Movies" -o ./downloads
+pk file ls "/Movies" -i
+
+# 一次性拉取目录内全部分页条目（适合导出或脚本处理）
+pk file ls "/Movies" -a
+pk file ls "/Movies" --all --json
+
 # 递归创建多级目录（--parents）
 pk file mkdir "/归档/2026/12" --parents
 
