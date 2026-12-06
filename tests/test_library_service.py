@@ -88,7 +88,8 @@ class LibraryServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([o.status for o in outcomes], ["added", "failed", "skipped", "added"])
         self.assertEqual(outcomes[1].error, "boom")
         # 同一目录只解析一次
-        paths = [c.args[0] for c in service._files.ensure_folder_path.call_args_list]
+        ensure_mock: Any = service._files.ensure_folder_path
+        paths = [c.args[0] for c in ensure_mock.call_args_list]
         self.assertEqual(paths, ["/P/m1", "/P/m2"])
 
 
