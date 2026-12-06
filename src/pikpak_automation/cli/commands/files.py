@@ -8,14 +8,75 @@ from typing import Annotated, Literal
 
 import typer
 
-from ...services.file_service import FileService, TreeNode, format_bytes
+from ...adapters.pikpak.models import FilePage
+from ...services.file_service import FileKind, FileService, TreeNode, format_bytes
 from ...services.transfer_service import TransferService
 from .. import common
+from ..browser import InteractiveBrowser
+
+
+def _run_browser(
+    target: str,
+    *,
+    limit: int,
+    kind: FileKind | None,
+    output: Path | None,
+) -> None:
+    client = common.build_client(common.get_settings())
+    browser = InteractiveBrowser(
+        FileService(client),
+        TransferService(client),
+        output_dir=output,
+        limit=limit,
+        kind=kind,
+    )
+    browser.run(target)
+
+
+def browse(
+    target: Annotated[str, typer.Argument(help="目录 ID 或 /路径，空表示根目录")] = "",
+    limit: Annotated[int, typer.Option("-l", "--limit", help="每页数量")] = 20,
+    kind: Annotated[
+        Literal["file", "folder"] | None,
+        typer.Option("--type", help="只看 file 或 folder"),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option("-o", "--output", help="下载保存目录，默认当前工作目录"),
+    ] = None,
+) -> None:
+    """交互式浏览云端文件与目录。"""
+    with common.command_errors():
+        _run_browser(target, limit=limit, kind=kind, output=output)
+
+
+def _format_next_page_command(
+    resolved_id: str,
+    next_token: str,
+    *,
+    limit: int | None = None,
+    kind: FileKind | None = None,
+    short: bool = False,
+) -> str:
+    parts = ["pk", "file", "ls"]
+    if resolved_id:
+        parts.append(resolved_id)
+    parts.extend(["-t", f'"{next_token}"'])
+    if limit is not None:
+        parts.extend(["-l", str(limit)])
+    if kind is not None:
+        parts.extend(["--type", kind])
+    if short:
+        parts.append("--short")
+    return " ".join(parts)
 
 
 def list_files(
     folder_id: Annotated[str, typer.Argument(help="目录 ID 或 /路径，空表示根目录")] = "",
-    limit: Annotated[int, typer.Option("-l", "--limit", help="每页数量")] = 100,
+    limit: Annotated[
+        int | None,
+        typer.Option("-l", "--limit", help="每页数量（非交互默认 100，交互默认 20）"),
+    ] = None,
     token: Annotated[str | None, typer.Option("-t", "--token", help="翻页令牌")] = None,
     kind: Annotated[
         Literal["file", "folder"] | None,
@@ -24,35 +85,87 @@ def list_files(
     short: Annotated[bool, typer.Option("--short", help="精简输出（隐藏 ID）")] = False,
     id_only: Annotated[bool, typer.Option("--id-only", help="仅输出条目 ID")] = False,
     json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+    fetch_all: Annotated[
+        bool,
+        typer.Option("-a", "--all", help="自动翻页拉取全部条目"),
+    ] = False,
+    interactive: Annotated[
+        bool,
+        typer.Option("-i", "--interactive", help="进入交互式网盘浏览器"),
+    ] = False,
+    output: Annotated[
+        Path | None,
+        typer.Option("-o", "--output", help="交互模式下载保存目录"),
+    ] = None,
 ) -> None:
     """列出目录内容。"""
     with common.command_errors():
+        if interactive:
+            if json_output:
+                raise ValueError("--interactive 与 --json 不能同时使用")
+            if fetch_all:
+                raise ValueError("--interactive 与 --all 不能同时使用")
+            _run_browser(
+                folder_id,
+                limit=limit if limit is not None else 20,
+                kind=kind,
+                output=output,
+            )
+            return
+        if fetch_all and token:
+            raise ValueError("--all 与 --token 不能同时使用")
         if short and id_only:
             raise ValueError("--short 与 --id-only 不能同时使用")
+        effective_limit = limit if limit is not None else 100
         service = FileService(common.build_client(common.get_settings()))
         resolved_id = service.resolve_target(folder_id, kind="folder")
-        page = service.list_files(
-            resolved_id,
-            limit=limit,
-            token=token,
-            kind=kind,
-        )
-        if json_output:
-            typer.echo(page.model_dump_json(indent=2))
-            return
-        if not page.files:
+        if fetch_all:
+            items = list(
+                service.iter_files(
+                    resolved_id,
+                    kind=kind,
+                    page_size=effective_limit,
+                )
+            )
+            next_page_token: str | None = None
+            if json_output:
+                typer.echo(FilePage(files=items, next_page_token=None).model_dump_json(indent=2))
+                return
+        else:
+            page = service.list_files(
+                resolved_id,
+                limit=effective_limit,
+                token=token,
+                kind=kind,
+            )
+            if json_output:
+                typer.echo(page.model_dump_json(indent=2))
+                return
+            items = page.files
+            next_page_token = page.next_page_token
+
+        if not items:
             if not id_only:
                 typer.echo("目录为空")
             return
-        for item in page.files:
+        for item in items:
             if id_only:
                 typer.echo(item.id)
             elif short:
                 typer.echo(f"{item.kind or '-':<7} {item.size or '-':>10}  {item.name}")
             else:
                 typer.echo(f"{item.kind or '-':<7} {item.size or '-':>10}  {item.id}  {item.name}")
-        if page.next_page_token and not id_only:
-            typer.echo(f"\n下一页令牌：{page.next_page_token}")
+        if next_page_token and not id_only:
+            next_cmd = _format_next_page_command(
+                resolved_id,
+                next_page_token,
+                limit=limit,
+                kind=kind,
+                short=short,
+            )
+            typer.echo(f"\n下一页令牌：{next_page_token}")
+            typer.echo(f"下一页命令：{next_cmd}")
+            typer.echo("提示：可使用 -i 进入交互式浏览，或使用 -a 一次拉取全部")
 
 
 def find(
@@ -424,6 +537,7 @@ def rename(
 def register(app: typer.Typer) -> None:
     """注册文件与传输命令到根 Typer 应用."""
     app.command("ls")(list_files)
+    app.command()(browse)
     app.command()(get)
     app.command()(find)
     app.command()(tree)
