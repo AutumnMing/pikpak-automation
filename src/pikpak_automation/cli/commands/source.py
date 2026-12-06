@@ -9,9 +9,11 @@ from typing import Annotated, Any
 
 import typer
 
+from ...adapters.ytdlp import YtDlpClient
 from ...core.config import validate_profile_name
+from ...services.rename_service import OrganizeResult, ReconcileOutcome, RenameService
 from ...services.source_service import SourceFetchResult, SourceService
-from ...storage import CatalogRepository, Database, SourceRepository
+from ...storage import CatalogRepository, Database, RenameRepository, SourceRepository
 from ...tasks import JobKind
 from .. import common
 from .jobs import _print_submitted_job, _submit_job
@@ -51,9 +53,19 @@ def _print_fetch_result(result: SourceFetchResult) -> None:
     skipped = sum(o.status == "skipped" for o in result.outcomes)
     failed = sum(o.status == "failed" for o in result.outcomes)
     tracked_info = f"，元数据快照 {result.tracked_videos}" if result.tracked_videos else ""
+    renamed = sum(r.status == "done" for r in result.reconcile_outcomes)
+    pending_rename = sum(r.status == "pending" for r in result.reconcile_outcomes)
+    rename_info = ""
+    if renamed or pending_rename:
+        rename_info = f"，已重命名 {renamed}，待完成后重命名 {pending_rename}"
     typer.echo(
-        f"完成：解析 {len(result.entries)}，新增 {added}，跳过 {skipped}，失败 {failed}{tracked_info}"
+        f"完成：解析 {len(result.entries)}，新增 {added}，跳过 {skipped}，失败 {failed}{tracked_info}{rename_info}"
     )
+    for rec in result.reconcile_outcomes:
+        if rec.status == "done" and rec.new_name:
+            typer.echo(f"  [R] {rec.old_name or rec.task_id} -> {rec.new_name}")
+        elif rec.status == "conflict":
+            typer.echo(f"  [!] 重命名冲突跳过 ({rec.video_id}): {rec.error or rec.new_name}")
 
 
 @source_app.command("fetch")
@@ -93,6 +105,14 @@ def source_fetch(
         bool | None,
         typer.Option("--track/--no-track", help="是否开启二阶段视频详情与热度快照入库"),
     ] = None,
+    rename_by_id: Annotated[
+        bool | None,
+        typer.Option("--rename-by-id/--no-rename-by-id", help="是否按 时间戳_唯一ID 重命名入库文件"),
+    ] = None,
+    wait_rename: Annotated[
+        float,
+        typer.Option("--wait-rename", help="提交后最多等待多少秒完成自动重命名（0 表示只检查即时完成）"),
+    ] = 0.0,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="只解析不提交 PikPak")] = False,
     as_job: Annotated[
         bool,
@@ -134,8 +154,7 @@ def source_fetch(
 
         async def _run() -> SourceFetchResult:
             should_track = track if track is not None else settings.ytdlp_track_metadata
-            need_db = (skip_existing and not dry_run) or (should_track and not dry_run)
-            if not need_db:
+            if dry_run:
                 return await service.fetch_and_submit(
                     site_or_url,
                     effective_author,
@@ -145,10 +164,11 @@ def source_fetch(
                     max_submit=max_submit,
                     delay=delay,
                     skip_existing=False,
-                    dry_run=dry_run,
+                    dry_run=True,
                     export=export,
                     export_dir=export_dir,
                     track_metadata=track,
+                    rename_by_id=rename_by_id,
                 )
             database = Database(settings.database_url)
             await database.init()
@@ -157,6 +177,7 @@ def source_fetch(
                     CatalogRepository(database.session_factory) if skip_existing else None
                 )
                 source_repo = SourceRepository(database.session_factory) if should_track else None
+                rename_repo = RenameRepository(database.session_factory)
                 return await service.fetch_and_submit(
                     site_or_url,
                     effective_author,
@@ -166,12 +187,15 @@ def source_fetch(
                     max_submit=max_submit,
                     delay=delay,
                     skip_existing=skip_existing,
-                    dry_run=dry_run,
+                    dry_run=False,
                     export=export,
                     export_dir=export_dir,
                     track_metadata=track,
+                    rename_by_id=rename_by_id,
+                    wait_rename=wait_rename,
                     source_repo=source_repo,
                     catalog_repo=catalog_repo,
+                    rename_repo=rename_repo,
                 )
             finally:
                 await database.dispose()
@@ -387,6 +411,14 @@ def source_sync(
         bool | None,
         typer.Option("--track/--no-track", help="是否开启二阶段视频详情与热度快照入库"),
     ] = None,
+    rename_by_id: Annotated[
+        bool | None,
+        typer.Option("--rename-by-id/--no-rename-by-id", help="是否按 时间戳_唯一ID 重命名入库文件"),
+    ] = None,
+    wait_rename: Annotated[
+        float,
+        typer.Option("--wait-rename", help="提交后最多等待多少秒完成自动重命名（0 表示只检查即时完成）"),
+    ] = 0.0,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="只解析不提交 PikPak")] = False,
     as_job: Annotated[
         bool,
@@ -433,6 +465,7 @@ def source_sync(
                     if skip_existing and not dry_run
                     else None
                 )
+                rename_repo = RenameRepository(database.session_factory) if not dry_run else None
                 return await service.sync_creators(
                     source_repo,
                     site=site,
@@ -445,7 +478,10 @@ def source_sync(
                     export=export,
                     export_dir=export_dir,
                     track_metadata=track,
+                    rename_by_id=rename_by_id,
+                    wait_rename=wait_rename,
                     catalog_repo=catalog_repo,
+                    rename_repo=rename_repo,
                 )
             finally:
                 await database.dispose()
@@ -528,3 +564,134 @@ def source_stats(
                 f"[{r.platform}] {author_str:<16} views={r.view_count}{delta_str}  "
                 f"likes={r.like_count} ({r.like_rate_pct:.2f}%)  {r.title[:50]}"
             )
+
+
+@source_app.command("organize")
+def source_organize(
+    folder_path: Annotated[str, typer.Argument(help="要整理的云盘目录路径，如 /Pornhub/comatozze")],
+    site: Annotated[str | None, typer.Option("--site", help="站点配置名（用于标题反查列表）")] = None,
+    author: Annotated[str | None, typer.Option("--author", help="博主标识（与 --site 配合）")] = None,
+    url: Annotated[str | None, typer.Option("--url", help="直接指定博主主页 URL（用于标题反查）")] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="只预览重命名与冲突清单，不实际修改")] = False,
+    no_details: Annotated[
+        bool,
+        typer.Option("--no-details", help="不调用 yt-dlp 抓取单视频详情（仅用本地库与列表信息）"),
+    ] = False,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """按 时间戳_唯一ID 规范整理存量云盘目录, 并检测同 ID 重复文件."""
+    with common.command_errors():
+        settings = common.get_settings()
+        profile = common.get_active_profile()
+        catalog_profile = profile or "default"
+
+        creator_url = url
+        ytdlp_args: tuple[str, ...] = ()
+        if site is not None:
+            matched = settings.get_site_config(site)
+            if matched is None and creator_url is None:
+                raise ValueError(f"未知站点配置: {site!r}")
+            if matched is not None:
+                _, site_cfg = matched
+                ytdlp_args = tuple(site_cfg.ytdlp_args)
+                if creator_url is None and author:
+                    creator_url = site_cfg.build_url(author)
+
+        client = common.build_client(settings)
+        ytdlp_client = YtDlpClient(executable=settings.ytdlp_path, timeout=settings.ytdlp_timeout)
+
+        async def _run() -> OrganizeResult:
+            database = Database(settings.database_url)
+            await database.init()
+            try:
+                svc = RenameService(
+                    client,
+                    rename_repo=RenameRepository(database.session_factory),
+                    catalog_repo=CatalogRepository(database.session_factory),
+                    source_repo=SourceRepository(database.session_factory),
+                    ytdlp_client=ytdlp_client,
+                    profile=catalog_profile,
+                )
+                return await svc.organize_folder(
+                    folder_path,
+                    creator_url=creator_url,
+                    ytdlp_args=ytdlp_args,
+                    dry_run=dry_run,
+                    fetch_missing_details=not no_details,
+                )
+            finally:
+                await database.dispose()
+
+        result = asyncio.run(_run())
+        if json_output:
+            typer.echo(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+            return
+
+        mode_tag = " [dry-run]" if dry_run else ""
+        typer.echo(f"目录：{result.folder}{mode_tag}  共 {result.total_files} 个文件")
+        for item in result.items:
+            if item.status in {"renamed", "planned"}:
+                prefix = "->" if item.status == "renamed" else "~>"
+                typer.echo(f"  [{prefix}] {item.old_name}  ==>  {item.new_name}")
+            elif item.status == "conflict":
+                typer.echo(f"  [!] 冲突跳过 ({item.video_id}): {item.old_name}  ({item.reason})")
+            elif item.status == "unmatched":
+                typer.echo(f"  [?] 未匹配: {item.old_name}")
+            elif item.status == "failed":
+                typer.echo(f"  [x] 失败: {item.old_name} ({item.reason})")
+
+        if result.conflicts:
+            typer.echo("\n检测到以下重复 video_id 冲突（未自动删除）：")
+            for vid, names in result.conflicts.items():
+                typer.echo(f"  - {vid}: {', '.join(names)}")
+
+        summary = result.to_dict()["summary"]
+        typer.echo(
+            f"\n汇总：重命名 {summary['renamed']}，计划 {summary['planned']}，"
+            f"已规范跳过 {summary['skipped_standard']}，冲突 {summary['conflict']}，"
+            f"未匹配 {summary['unmatched']}，失败 {summary['failed']}"
+        )
+
+
+@source_app.command("reconcile")
+def source_reconcile(
+    limit: Annotated[int, typer.Option("-l", "--limit", help="最多处理条数")] = 100,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """补漏处理已完成离线下载但尚未重命名的待重命名任务."""
+    with common.command_errors():
+        settings = common.get_settings()
+        profile = common.get_active_profile()
+        catalog_profile = profile or "default"
+        client = common.build_client(settings)
+
+        async def _run() -> list[ReconcileOutcome]:
+            database = Database(settings.database_url)
+            await database.init()
+            try:
+                svc = RenameService(
+                    client,
+                    rename_repo=RenameRepository(database.session_factory),
+                    catalog_repo=CatalogRepository(database.session_factory),
+                    profile=catalog_profile,
+                )
+                return await svc.reconcile_pending(limit=limit)
+            finally:
+                await database.dispose()
+
+        outcomes = asyncio.run(_run())
+        if json_output:
+            typer.echo(
+                json.dumps([o.to_dict() for o in outcomes], ensure_ascii=False, indent=2)
+            )
+            return
+        if not outcomes:
+            typer.echo("暂无待重命名任务")
+            return
+        for o in outcomes:
+            if o.status == "done":
+                typer.echo(f"[+] {o.task_id}: {o.old_name} -> {o.new_name}")
+            elif o.status == "pending":
+                typer.echo(f"[.] {o.task_id}: 下载尚未完成")
+            else:
+                typer.echo(f"[!] {o.task_id} ({o.status}): {o.error or o.new_name}")
