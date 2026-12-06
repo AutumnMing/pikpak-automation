@@ -12,9 +12,9 @@
 
 | 来源类型 | 典型样本 | `params.platform` | `params.url` | 其他特征字段 |
 | --- | --- | --- | --- | --- |
-| **URL 云端下载** | `/Pornhub/.../AI Allowed Us to FUCK, StepBro!.mp4` | `"Pornhub"`（对应站点名） | 原始网页链接（如 `http://www.pornhub.com/...`） | `duration`、`width`、`height`、`platform_icon: platform_offline` |
-| **磁力链接下载** | `/pc_4060备份/rarbg_db.zip` | 无（省略） | `magnet:?xt=urn:btih:...` | `global_file_kind`、`global_file_root`、`platform_icon: platform_offline` |
-| **他人分享转存（文件）** | `/202601/raikun325/モデルスタイルのドM美女さんに膣内.mp4` | `"Share"` | PikPak 原分享链接 `https://mypikpak.com/s/...` | `original_share_id`、`task_id`、`platform_icon: platform_restore` |
+| **URL 云端下载** | `/Bilibili/.../demo_video.mp4` | `"Bilibili"`（对应站点名） | 原始网页链接（如 `https://www.bilibili.com/...`） | `duration`、`width`、`height`、`platform_icon: platform_offline` |
+| **磁力链接下载** | `/Backup/archive_db.zip` | 无（省略） | `magnet:?xt=urn:btih:...` | `global_file_kind`、`global_file_root`、`platform_icon: platform_offline` |
+| **他人分享转存（文件）** | `/202601/creator_a/sample_clip.mp4` | `"Share"` | PikPak 原分享链接 `https://mypikpak.com/s/...` | `original_share_id`、`task_id`、`platform_icon: platform_restore` |
 | **他人分享转存（文件夹）** | `/My Pack/pandor_a` | `"Share"` | 无 | `original_share_id`、`kind: drive#folder` |
 | **本地直接上传 / 新建目录** | `/pc_4060备份/upload_20241119` | 无 | 无 | `original_share_id: ""`，仅基础时间戳与 `db_modify_time` |
 
@@ -36,7 +36,7 @@
 
 - **核心表 `cloud_files`**：
   - **联合主键**：`(profile, id)`，支持多账号隔离。
-  - **树形关系**：`parent_id`（邻接表）+ `path`（物化路径，如 `/202601/raikun325/xxx.mp4`）。
+  - **树形关系**：`parent_id`（邻接表）+ `path`（物化路径，如 `/202601/creator_a/xxx.mp4`）。
   - **来源与媒体热字段**：`source_url`（`params.url`）、`source_task_id`、`hash`、`size_bytes`、`duration_sec`、`width`/`height`。
   - **完整兜底**：`raw_data`（JSON 列）原封不动保存整条原始响应。
 - **查询解耦**：
@@ -48,7 +48,7 @@
 当文件规模达到 **数十万级** 或需要更细粒度的来源分析时，可演进为 1:1 关联的两张表：
 
 1. **`cloud_nodes`（窄表，高频遍历）**：只存 `(profile, id)`、`parent_id`、`path`、`name`、`kind`、`size_bytes`、`trashed`、`last_seen_at`。页面小、SQLite 缓存命中率极高。
-2. **`cloud_file_details`（宽表，按 ID 点查）**：存 `hash`、`mime_type`、`source_type`（归一化枚举：`url` / `magnet` / `share` / `upload`）、`source_platform`（`Pornhub` / `Share` 等）、`source_url`、`original_share_id`、`duration_sec`、`width`/`height`、`raw_data`、`detail_synced_at`。
+2. **`cloud_file_details`（宽表，按 ID 点查）**：存 `hash`、`mime_type`、`source_type`（归一化枚举：`url` / `magnet` / `share` / `upload`）、`source_platform`（`Bilibili` / `Share` 等）、`source_url`、`original_share_id`、`duration_sec`、`width`/`height`、`raw_data`、`detail_synced_at`。
 
 ### 第三层（专家级）：FTS5 全文检索 + 增量同步
 
@@ -61,5 +61,5 @@
 
 1. **优先 `ls --raw -l 500`**：一次请求拉取 500 条原始元数据，比逐个文件调 `get --raw` 减少 99% 的请求次数。
 2. **控制请求速率**：全盘同步时可在翻页/切目录之间加入短间隔（或由单 Worker 顺序拉取），遇到限流错误采用指数退避重试，避免并发轰炸 API。
-3. **局部同步优先**：日常高频更新的目录（如 `/Pornhub`、`/202601`）可单独执行 `pk catalog sync "/202601"`，不必每次全盘扫描。
+3. **局部同步优先**：日常高频更新的目录（如 `/Bilibili`、`/202601`）可单独执行 `pk catalog sync "/202601"`，不必每次全盘扫描。
 4. **安全防误删（批次时间戳标记法）**：遍历过程中用 `last_seen_at` 标记存活文件，**仅当整轮遍历无异常完成后**，才把同路径前缀下 `last_seen_at < 本轮开始时间` 的旧记录标记为 `trashed = True`。中途断网或限流失败时，保留历史有效索引。

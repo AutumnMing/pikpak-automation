@@ -2,7 +2,7 @@
 app_name: pikpak-automation
 data_dir: data
 # profiles_dir: data/profiles
-# default_profile: myuyu
+# default_profile: work
 log_level: INFO
 # log_dir: data/logs
 database_url: sqlite+aiosqlite:///data/pikpak.db
@@ -25,5 +25,5 @@ compress_delete_source: false
 
 # 平台根目录(目录结构 /<平台>/<作者>/<视频>), pk catalog stats --by-folder 缺省按这些根目录汇总
 # library_roots:
-#   - /Pornhub
+#   - /Bilibili
 #   - /YouTube

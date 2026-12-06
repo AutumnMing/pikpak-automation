@@ -4,7 +4,6 @@
 # 环境变量文件：数据库口令、账号密码等
 .env
 .env.*
-.env.example
 /config/settings.yaml
 
 # 会话与认证材料：cookie、token、keyring 导出

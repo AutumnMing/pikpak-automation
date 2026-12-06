@@ -60,7 +60,7 @@
 | `profile` | `String(64)` | PK | 账号 profile（默认 `"default"`） |
 | `id` | `String(64)` | PK | 云端文件/目录 ID |
 | `parent_id` | `String(64)` | Index | 父目录 ID（根目录为 `""`） |
-| `path` | `Text` | Index | 完整云端路径（如 `/Pornhub/.../a.mp4`） |
+| `path` | `Text` | Index | 完整云端路径（如 `/Bilibili/.../a.mp4`） |
 | `name` | `String(512)` | Index | 文件/目录名称 |
 | `kind` | `String(16)` | Index | `file` 或 `folder` |
 | `size_bytes` | `BigInteger` | Index | 原始字节大小（目录为 0） |
