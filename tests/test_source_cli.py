@@ -214,6 +214,64 @@ class SourceCliTests(unittest.TestCase):
             self.assertEqual(res_upd.exit_code, 0, res_upd.output)
             self.assertIn("up to date", res_upd.output)
 
+    def test_source_organize_and_reconcile_cli(self) -> None:
+        from pikpak_automation.services.rename_service import (
+            OrganizeItem,
+            OrganizeResult,
+            ReconcileOutcome,
+        )
+
+        fake_rename = MagicMock()
+        fake_rename.organize_folder = AsyncMock(
+            return_value=OrganizeResult(
+                folder="/Pornhub/comatozze",
+                dry_run=True,
+                total_files=1,
+                items=[
+                    OrganizeItem(
+                        file_id="f1",
+                        old_name="Old.mp4",
+                        status="planned",
+                        video_id="ph1",
+                        new_name="20260501_000000_ph1.mp4",
+                    )
+                ],
+            )
+        )
+        fake_rename.reconcile_pending = AsyncMock(
+            return_value=[
+                ReconcileOutcome(
+                    task_id="t1",
+                    video_id="ph1",
+                    status="done",
+                    file_id="f1",
+                    old_name="Old.mp4",
+                    new_name="20260501_000000_ph1.mp4",
+                )
+            ]
+        )
+
+        with (
+            patch("pikpak_automation.cli.common.get_settings", return_value=self.settings),
+            patch("pikpak_automation.cli.common.build_client", return_value=MagicMock()),
+            patch(
+                "pikpak_automation.cli.commands.source.RenameService",
+                return_value=fake_rename,
+            ),
+        ):
+            res_org = self.runner.invoke(
+                app,
+                ["source", "organize", "/Pornhub/comatozze", "--site", "pornhub", "--author", "comatozze", "--dry-run", "--json"],
+            )
+            self.assertEqual(res_org.exit_code, 0, res_org.output)
+            payload = json.loads(res_org.output)
+            self.assertEqual(payload["summary"]["planned"], 1)
+
+            res_rec = self.runner.invoke(app, ["source", "reconcile", "--json"])
+            self.assertEqual(res_rec.exit_code, 0, res_rec.output)
+            rec_payload = json.loads(res_rec.output)
+            self.assertEqual(rec_payload[0]["status"], "done")
+
 
 if __name__ == "__main__":
     unittest.main()

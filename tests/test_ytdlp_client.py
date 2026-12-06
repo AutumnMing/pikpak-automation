@@ -17,6 +17,9 @@ from pikpak_automation.adapters.ytdlp import (
     YtDlpNotFoundError,
     YtDlpTimeoutError,
     YtDlpVideoDetail,
+    extract_standard_video_id,
+    format_video_stem,
+    normalize_title_for_match,
     parse_detail_lines,
     parse_jsonl_lines,
 )
@@ -216,6 +219,33 @@ class YtDlpClientAsyncTests(unittest.IsolatedAsyncioTestCase):
         ):
             out = await client.aupdate_self()
         self.assertIn("up to date", out)
+
+    def test_timestamp_and_naming_helpers(self):
+        line = (
+            '{"platform": "PornHub", "video_id": "ph654321", "title": "My Video!", '
+            '"webpage_url": "https://pornhub.com/view_video.php?viewkey=ph654321", '
+            '"upload_date": "20261201", "timestamp": 1700000000}\n'
+        )
+        details = parse_detail_lines([line])
+        self.assertEqual(len(details), 1)
+        self.assertEqual(details[0].upload_timestamp, 1700000000)
+
+        stem_ts = format_video_stem(
+            video_id="ph654321",
+            upload_timestamp=1700000000,
+            upload_date="20261201",
+        )
+        self.assertRegex(stem_ts, r"^\d{8}_\d{6}_ph654321$")
+
+        stem_date = format_video_stem(video_id="ph654321", upload_date="20261201")
+        self.assertEqual(stem_date, "20261201_000000_ph654321")
+
+        stem_fallback = format_video_stem(video_id="ph/654:321")
+        self.assertEqual(stem_fallback, "00000000_000000_ph_654_321")
+
+        self.assertEqual(extract_standard_video_id("20261201_123045_ph654321.mp4"), "ph654321")
+        self.assertIsNone(extract_standard_video_id("Some Video Title.mp4"))
+        self.assertEqual(normalize_title_for_match("My Video! (1080p)"), "myvideo1080p")
 
 
 if __name__ == "__main__":

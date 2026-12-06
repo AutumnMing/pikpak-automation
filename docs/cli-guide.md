@@ -247,6 +247,13 @@ pk source stats --limit 20
 
 # 5. 遇到站点反爬或规则更新时，热更新 yt-dlp
 pk source update
+
+# 6. 按 YYYYMMDD_HHMMSS_唯一ID 整理存量目录并检测同 ID 重复（支持 --dry-run 预览）
+pk source organize "/Pornhub/comatozze" --site pornhub --author comatozze --dry-run
+pk source organize "/Pornhub/comatozze" --site pornhub --author comatozze
+
+# 7. 补漏处理已完成离线下载但尚未重命名的任务
+pk source reconcile
 ```
 
 ---
