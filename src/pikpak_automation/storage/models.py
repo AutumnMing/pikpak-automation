@@ -302,9 +302,7 @@ class PendingRename(Base):
     """离线下载任务完成后的待重命名记录."""
 
     __tablename__ = "pending_renames"
-    __table_args__ = (
-        Index("ix_pending_renames_status_profile", "status", "profile"),
-    )
+    __table_args__ = (Index("ix_pending_renames_status_profile", "status", "profile"),)
 
     task_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     profile: Mapped[str] = mapped_column(String(64), default="default", index=True)

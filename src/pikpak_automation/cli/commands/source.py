@@ -107,11 +107,15 @@ def source_fetch(
     ] = None,
     rename_by_id: Annotated[
         bool | None,
-        typer.Option("--rename-by-id/--no-rename-by-id", help="是否按 时间戳_唯一ID 重命名入库文件"),
+        typer.Option(
+            "--rename-by-id/--no-rename-by-id", help="是否按 时间戳_唯一ID 重命名入库文件"
+        ),
     ] = None,
     wait_rename: Annotated[
         float,
-        typer.Option("--wait-rename", help="提交后最多等待多少秒完成自动重命名（0 表示只检查即时完成）"),
+        typer.Option(
+            "--wait-rename", help="提交后最多等待多少秒完成自动重命名（0 表示只检查即时完成）"
+        ),
     ] = 0.0,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="只解析不提交 PikPak")] = False,
     as_job: Annotated[
@@ -413,11 +417,15 @@ def source_sync(
     ] = None,
     rename_by_id: Annotated[
         bool | None,
-        typer.Option("--rename-by-id/--no-rename-by-id", help="是否按 时间戳_唯一ID 重命名入库文件"),
+        typer.Option(
+            "--rename-by-id/--no-rename-by-id", help="是否按 时间戳_唯一ID 重命名入库文件"
+        ),
     ] = None,
     wait_rename: Annotated[
         float,
-        typer.Option("--wait-rename", help="提交后最多等待多少秒完成自动重命名（0 表示只检查即时完成）"),
+        typer.Option(
+            "--wait-rename", help="提交后最多等待多少秒完成自动重命名（0 表示只检查即时完成）"
+        ),
     ] = 0.0,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="只解析不提交 PikPak")] = False,
     as_job: Annotated[
@@ -569,10 +577,18 @@ def source_stats(
 @source_app.command("organize")
 def source_organize(
     folder_path: Annotated[str, typer.Argument(help="要整理的云盘目录路径，如 /Pornhub/comatozze")],
-    site: Annotated[str | None, typer.Option("--site", help="站点配置名（用于标题反查列表）")] = None,
-    author: Annotated[str | None, typer.Option("--author", help="博主标识（与 --site 配合）")] = None,
-    url: Annotated[str | None, typer.Option("--url", help="直接指定博主主页 URL（用于标题反查）")] = None,
-    dry_run: Annotated[bool, typer.Option("--dry-run", help="只预览重命名与冲突清单，不实际修改")] = False,
+    site: Annotated[
+        str | None, typer.Option("--site", help="站点配置名（用于标题反查列表）")
+    ] = None,
+    author: Annotated[
+        str | None, typer.Option("--author", help="博主标识（与 --site 配合）")
+    ] = None,
+    url: Annotated[
+        str | None, typer.Option("--url", help="直接指定博主主页 URL（用于标题反查）")
+    ] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="只预览重命名与冲突清单，不实际修改")
+    ] = False,
     no_details: Annotated[
         bool,
         typer.Option("--no-details", help="不调用 yt-dlp 抓取单视频详情（仅用本地库与列表信息）"),
@@ -681,9 +697,7 @@ def source_reconcile(
 
         outcomes = asyncio.run(_run())
         if json_output:
-            typer.echo(
-                json.dumps([o.to_dict() for o in outcomes], ensure_ascii=False, indent=2)
-            )
+            typer.echo(json.dumps([o.to_dict() for o in outcomes], ensure_ascii=False, indent=2))
             return
         if not outcomes:
             typer.echo("暂无待重命名任务")

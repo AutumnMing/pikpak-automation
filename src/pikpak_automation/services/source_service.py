@@ -175,9 +175,7 @@ class SourceService:
             effective_delay = delay if delay is not None else 0.0
             site_name = creator.site if creator else "custom"
             effective_rename = (
-                rename_by_id
-                if rename_by_id is not None
-                else self._settings.ytdlp_rename_by_id
+                rename_by_id if rename_by_id is not None else self._settings.ytdlp_rename_by_id
             )
             return ResolvedSource(
                 site=site_name,
@@ -436,7 +434,9 @@ class SourceService:
 
         known_map = {}
         if source_repo is not None:
-            keys = [(e.platform, e.video_id) for _, e in added_pairs if e is not None and e.video_id]
+            keys = [
+                (e.platform, e.video_id) for _, e in added_pairs if e is not None and e.video_id
+            ]
             known_map = await source_repo.get_videos_map(keys)
 
         added_task_ids: set[str] = set()

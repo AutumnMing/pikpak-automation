@@ -261,7 +261,17 @@ class SourceCliTests(unittest.TestCase):
         ):
             res_org = self.runner.invoke(
                 app,
-                ["source", "organize", "/Pornhub/comatozze", "--site", "pornhub", "--author", "comatozze", "--dry-run", "--json"],
+                [
+                    "source",
+                    "organize",
+                    "/Pornhub/comatozze",
+                    "--site",
+                    "pornhub",
+                    "--author",
+                    "comatozze",
+                    "--dry-run",
+                    "--json",
+                ],
             )
             self.assertEqual(res_org.exit_code, 0, res_org.output)
             payload = json.loads(res_org.output)

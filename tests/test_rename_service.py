@@ -160,30 +160,38 @@ class RenameServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_organize_folder_source_url_title_fallback_and_conflicts(self) -> None:
         folder = PikPakFile(id="dir-1", name="comatozze", kind="folder")
         f_std = PikPakFile(id="f0", name="20260101_000000_ph0.mp4", kind="file")
-        f_url = PikPakFile(
-            id="f1",
-            name="Video One.mp4",
-            kind="file",
-            params={"url": "https://www.pornhub.com/view_video.php?viewkey=ph1"},
+        f_url = PikPakFile.model_validate(
+            {
+                "id": "f1",
+                "name": "Video One.mp4",
+                "kind": "file",
+                "params": {"url": "https://www.pornhub.com/view_video.php?viewkey=ph1"},
+            }
         )
         f_title = PikPakFile(id="f2", name="Video Two!.mp4", kind="file")
-        f_dup_a = PikPakFile(
-            id="f3",
-            name="Dup A.mp4",
-            kind="file",
-            params={"url": "https://www.pornhub.com/view_video.php?viewkey=ph3"},
+        f_dup_a = PikPakFile.model_validate(
+            {
+                "id": "f3",
+                "name": "Dup A.mp4",
+                "kind": "file",
+                "params": {"url": "https://www.pornhub.com/view_video.php?viewkey=ph3"},
+            }
         )
-        f_dup_b = PikPakFile(
-            id="f4",
-            name="Dup B.mp4",
-            kind="file",
-            params={"url": "https://www.pornhub.com/view_video.php?viewkey=ph3"},
+        f_dup_b = PikPakFile.model_validate(
+            {
+                "id": "f4",
+                "name": "Dup B.mp4",
+                "kind": "file",
+                "params": {"url": "https://www.pornhub.com/view_video.php?viewkey=ph3"},
+            }
         )
 
         client = MagicMock()
         client.list_files.side_effect = [
             MagicMock(files=[folder], next_page_token=None),  # resolve /Pornhub
-            MagicMock(files=[folder], next_page_token=None),  # resolve /Pornhub/comatozze (fallback)
+            MagicMock(
+                files=[folder], next_page_token=None
+            ),  # resolve /Pornhub/comatozze (fallback)
             MagicMock(
                 files=[f_std, f_url, f_title, f_dup_a, f_dup_b],
                 next_page_token=None,

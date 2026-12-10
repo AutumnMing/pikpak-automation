@@ -16,9 +16,9 @@
 ### 1. 支持 `/` 开头的云端路径自动解析（高优先级）
 
 - **使用方式**：
-  - `pk ls "/Pack From Shared/小屁大王"`
-  - `pk upload ./video.mp4 -p "/Pack From Shared/小屁大王"`
-  - `pk download "/Pack From Shared/小屁大王/demo.mp4"`
+  - `pk ls "/Movies/Demo"`
+  - `pk upload ./video.mp4 -p "/Movies/Demo"`
+  - `pk download "/Movies/Demo/demo.mp4"`
   - `pk mv "/临时/a.mp4" "/归档"`
   - 同步覆盖 `mkdir -p`、`cp`、`rm`、`jobs upload/download`、`cron add`。
 - **兼容与解析规则**：
@@ -31,7 +31,7 @@
 ### 2. 增加搜索命令 `pk find`（高优先级）
 
 - 官方 `pikpak` CLI 未内置搜索命令，需要在 `FileService` 基于 `iter_files` 实现递归或限深遍历搜索：
-  - `pk find "关键词"`（支持 `--in "/Pack From Shared"` 限定起始目录）
+  - `pk find "关键词"`（支持 `--in "/Movies"` 限定起始目录）
   - 支持 `--type file|folder`、`--max-depth`、关键字/通配符匹配与 `--json` 输出
   - 文本输出直接展示 **`完整路径 + ID + 大小`**，便于快速定位资源。
 
@@ -59,7 +59,7 @@
 
 ### 4. 批量通配符操作
 
-- 基于路径解析能力，支持对匹配文件执行批量下载或移入回收站，例如 `pk download "/Pack From Shared/小屁大王/*.mp4"`、`pk rm "/临时/*.tmp"`。
+- 基于路径解析能力，支持对匹配文件执行批量下载或移入回收站，例如 `pk download "/Movies/Demo/*.mp4"`、`pk rm "/临时/*.tmp"`。
 
 ### 5. 本地传输任务可视化增强
 

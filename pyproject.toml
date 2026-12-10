@@ -7,6 +7,8 @@ name = "pikpak-automation"
 version = "0.1.0"
 description = "Automation toolkit for PikPak cloud storage"
 readme = "README.md"
+license = "MIT"
+authors = [{ name = "AutumnMing" }]
 requires-python = ">=3.13"
 keywords = ["pikpak", "cloud-storage", "automation"]
 dependencies = [
@@ -47,6 +49,11 @@ pikpak-automation = "pikpak_automation.cli.main:run"
 
 [project.gui-scripts]
 pikpak-gui = "pikpak_automation.gui.app:main"
+
+[project.urls]
+Homepage = "https://github.com/AutumnMing/pikpak-automation"
+Repository = "https://github.com/AutumnMing/pikpak-automation"
+Issues = "https://github.com/AutumnMing/pikpak-automation/issues"
 
 [tool.setuptools]
 include-package-data = false

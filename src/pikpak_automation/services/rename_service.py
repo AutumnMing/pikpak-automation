@@ -282,7 +282,9 @@ class RenameService:
                 new_name=new_name,
             )
 
-        if await self._has_conflict(file_id=file_id, video_id=video_id, new_name=new_name, parent_id=parent_id):
+        if await self._has_conflict(
+            file_id=file_id, video_id=video_id, new_name=new_name, parent_id=parent_id
+        ):
             err = f"目标目录已存在同 ID 或同名文件: {new_name}"
             await self._rename_repo.mark_status(
                 task_id,
